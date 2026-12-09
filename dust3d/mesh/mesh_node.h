@@ -24,7 +24,9 @@
 #define DUST3D_MESH_MESH_NODE_H_
 
 #include <dust3d/base/uuid.h>
+#include <dust3d/base/vector2.h>
 #include <dust3d/base/vector3.h>
+#include <vector>
 
 namespace dust3d {
 
@@ -37,6 +39,10 @@ struct MeshNode {
     // a hull wide at the back and tall at the front)
     double deformWidth = 1.0;
     double deformThickness = 1.0;
+    // per-node cross-section rotation in radians, added on top of part baseNormalRotation
+    double cutRotation = 0.0;
+    // optional per-node cross-section profile; empty inherits part-level cutFace
+    std::vector<Vector2> cutFace;
 };
 
 }

@@ -26,6 +26,7 @@
 class Document;
 class SkeletonGraphicsWidget;
 class PartManageWidget;
+class CutFaceManageWidget;
 class BoneManageWidget;
 class AnimationManageWidget;
 class ToolbarButton;
@@ -125,6 +126,8 @@ public slots:
     void forceUpdateRenderWireframe();
     void onBonesDockerVisibilityChanged(bool visible);
     void onAnimationsDockerVisibilityChanged(bool visible);
+    void onCutFacesDockerVisibilityChanged(bool visible);
+    void showNodePropertyForNodes(const std::vector<dust3d::Uuid>& nodeIds, const QPoint& globalPos);
     void showKeyboardShortcuts();
 
 private:
@@ -199,6 +202,7 @@ private:
 
     QMenu* m_windowMenu = nullptr;
     QAction* m_showPartsListAction = nullptr;
+    QAction* m_showCutFacesListAction = nullptr;
     QAction* m_showBonesListAction = nullptr;
     QAction* m_showAnimationsListAction = nullptr;
     QAction* m_showDebugDialogAction = nullptr;
@@ -229,8 +233,10 @@ private:
     bool m_isComponentPreviewImageDecorationsObsolete = false;
 
     PartManageWidget* m_partManageWidget = nullptr;
+    CutFaceManageWidget* m_cutFaceManageWidget = nullptr;
     BoneManageWidget* m_boneManageWidget = nullptr;
     AnimationManageWidget* m_animationManageWidget = nullptr;
+    QDockWidget* m_cutFacesDocker = nullptr;
     QDockWidget* m_bonesDocker = nullptr;
     QDockWidget* m_animationsDocker = nullptr;
 
@@ -240,6 +246,7 @@ private:
     bool m_savedRadiusLockState = false;
 
     SpinnableToolbarIcon* m_inprogressIndicator = nullptr;
+    std::unique_ptr<QMenu> m_nodePropertyMenu;
 
     std::map<QKeySequence, QShortcut*> m_shortcutMap;
 

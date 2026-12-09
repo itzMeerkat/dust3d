@@ -21,6 +21,7 @@
  */
 
 #include <algorithm>
+#include <cmath>
 #include <dust3d/base/cut_face.h>
 #include <dust3d/base/vector2.h>
 #include <dust3d/base/vector3.h>
@@ -133,7 +134,7 @@ static void correctFlippedNormal(std::vector<Vector2>* points)
     std::reverse(points->begin() + 1, points->end());
 }
 
-void normalizeCutFacePoints(std::vector<Vector2>* points)
+void normalizeCutFacePoints(std::vector<Vector2>* points, bool preserveCenter)
 {
     Vector2 center;
     if (nullptr == points || points->empty())
@@ -153,24 +154,35 @@ void normalizeCutFacePoints(std::vector<Vector2>* points)
         if (position.y() > yHigh)
             yHigh = position.y();
     }
-    float xMiddle = (xHigh + xLow) * 0.5;
-    float yMiddle = (yHigh + yLow) * 0.5;
-    float xSize = xHigh - xLow;
-    float ySize = yHigh - yLow;
-    float longSize = ySize;
-    if (xSize > longSize)
-        longSize = xSize;
-    if (Math::isZero(longSize))
-        longSize = 0.000001;
-    for (auto& position : *points) {
-        position.setX((position.x() - xMiddle) * 2 / longSize);
-        position.setY((position.y() - yMiddle) * 2 / longSize);
+    if (preserveCenter) {
+        float maxExtent = std::max({ std::fabs(xLow), std::fabs(xHigh), std::fabs(yLow), std::fabs(yHigh) });
+        float longSize = maxExtent * 2.0f;
+        if (Math::isZero(longSize))
+            longSize = 0.000001f;
+        for (auto& position : *points) {
+            position.setX(position.x() * 2.0f / longSize);
+            position.setY(position.y() * 2.0f / longSize);
+        }
+    } else {
+        float xMiddle = (xHigh + xLow) * 0.5;
+        float yMiddle = (yHigh + yLow) * 0.5;
+        float xSize = xHigh - xLow;
+        float ySize = yHigh - yLow;
+        float longSize = ySize;
+        if (xSize > longSize)
+            longSize = xSize;
+        if (Math::isZero(longSize))
+            longSize = 0.000001;
+        for (auto& position : *points) {
+            position.setX((position.x() - xMiddle) * 2 / longSize);
+            position.setY((position.y() - yMiddle) * 2 / longSize);
+        }
     }
     correctFlippedNormal(points);
 }
 
 void cutFacePointsFromNodes(std::vector<Vector2>& points, const std::vector<std::tuple<float, float, float, std::string>>& nodes, bool isRing,
-    std::vector<std::string>* pointsIds)
+    std::vector<std::string>* pointsIds, bool preserveCenter)
 {
     if (isRing) {
         if (nodes.size() < 3)
@@ -183,7 +195,7 @@ void cutFacePointsFromNodes(std::vector<Vector2>& points, const std::vector<std:
                 pointsIds->push_back(std::get<3>(it));
             }
         }
-        normalizeCutFacePoints(&points);
+        normalizeCutFacePoints(&points, preserveCenter);
         return;
     }
     if (nodes.size() < 2)
@@ -232,7 +244,7 @@ void cutFacePointsFromNodes(std::vector<Vector2>& points, const std::vector<std:
             pointsIds->push_back(std::get<3>(*it) + std::string("/2"));
         }
     }
-    normalizeCutFacePoints(&points);
+    normalizeCutFacePoints(&points, preserveCenter);
 }
 
 }

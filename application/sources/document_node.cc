@@ -22,7 +22,6 @@ void Document::Node::setCutRotation(float toRotation)
     else if (toRotation > 1)
         toRotation = 1;
     cutRotation = toRotation;
-    hasCutFaceSettings = true;
 }
 
 void Document::Node::setCutFace(dust3d::CutFace face)
@@ -47,7 +46,6 @@ void Document::Node::clearCutFaceSettings()
 {
     cutFace = dust3d::CutFace::Quad;
     cutFaceLinkedId = dust3d::Uuid();
-    cutRotation = 0;
     hasCutFaceSettings = false;
 }
 

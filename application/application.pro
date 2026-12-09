@@ -31,11 +31,16 @@ CONFIG(release, debug|release) {
     DEFINES += NDEBUG
 }
 
-win32 {
+win32-msvc* {
     QMAKE_CXXFLAGS += /MP
     QMAKE_CXXFLAGS += /O2
     QMAKE_CXXFLAGS += /bigobj
-    
+    CONFIG += force_debug_info
+}
+
+win32-g++ {
+    QMAKE_CXXFLAGS += -O2
+    QMAKE_CXXFLAGS += -Wa,-mbig-obj
     CONFIG += force_debug_info
 }
 
@@ -128,6 +133,8 @@ HEADERS += sources/component_preview_images_decorator.h
 SOURCES += sources/component_preview_images_decorator.cc
 HEADERS += sources/component_property_widget.h
 SOURCES += sources/component_property_widget.cc
+HEADERS += sources/cut_face_manage_widget.h
+SOURCES += sources/cut_face_manage_widget.cc
 HEADERS += sources/cut_face_preview.h
 SOURCES += sources/cut_face_preview.cc
 HEADERS += sources/debug.h
@@ -219,6 +226,8 @@ SOURCES += sources/monochrome_opengl_program.cc
 HEADERS += sources/monochrome_opengl_object.h
 SOURCES += sources/monochrome_opengl_object.cc
 HEADERS += sources/monochrome_opengl_vertex.h
+HEADERS += sources/node_property_widget.h
+SOURCES += sources/node_property_widget.cc
 HEADERS += sources/part_manage_widget.h
 SOURCES += sources/part_manage_widget.cc
 HEADERS += sources/animation_manage_widget.h
@@ -621,6 +630,8 @@ HEADERS += ../dust3d/mesh/mesh_recombiner.h
 SOURCES += ../dust3d/mesh/mesh_recombiner.cc
 HEADERS += ../dust3d/mesh/mesh_state.h
 SOURCES += ../dust3d/mesh/mesh_state.cc
+HEADERS += ../dust3d/mesh/mesh_symmetrizer.h
+SOURCES += ../dust3d/mesh/mesh_symmetrizer.cc
 HEADERS += ../dust3d/mesh/re_triangulator.h
 SOURCES += ../dust3d/mesh/re_triangulator.cc
 HEADERS += ../dust3d/mesh/resolve_triangle_tangent.h

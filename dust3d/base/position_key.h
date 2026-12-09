@@ -33,6 +33,8 @@ public:
     PositionKey(double x, double y, double z);
     bool operator<(const PositionKey& right) const;
     bool operator==(const PositionKey& right) const;
+    long intX() const { return m_intX; }
+    PositionKey mirroredX() const;
 
 private:
     long m_intX;

@@ -20,9 +20,13 @@ public:
     void setHovered(bool hovered);
     void setChecked(bool checked);
     void setDeactivated(bool deactivated);
+    void setCutRotation(float rotation);
     bool deactivated();
     bool checked();
     bool hovered();
+
+protected:
+    void paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget = nullptr) override;
 
 private:
     dust3d::Uuid m_uuid;
@@ -32,6 +36,7 @@ private:
     QColor m_markColor;
     bool m_deactivated = false;
     bool m_rotated = false;
+    float m_cutRotation = 0.0f;
 };
 
 #endif

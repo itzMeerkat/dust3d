@@ -9,7 +9,9 @@ Document::Part::Part(const dust3d::Uuid& withId)
     , deformThickness(1.0)
     , deformWidth(1.0)
     , deformUnified(false)
-    , interpolated(true)
+    , interpolated(false)
+    , capsOpen(false)
+    , cutFacePreserveCenter(false)
     , hard(false)
     , rounded(false)
     , chamfered(false)
@@ -146,6 +148,8 @@ void Document::Part::copyAttributes(const Part& other)
     roughness = other.roughness;
     deformUnified = other.deformUnified;
     interpolated = other.interpolated;
+    capsOpen = other.capsOpen;
+    cutFacePreserveCenter = other.cutFacePreserveCenter;
     hard = other.hard;
     hollowThickness = other.hollowThickness;
     importedModelId = other.importedModelId;

@@ -60,4 +60,11 @@ bool PositionKey::operator==(const PositionKey& right) const
     return m_intX == right.m_intX && m_intY == right.m_intY && m_intZ == right.m_intZ;
 }
 
+PositionKey PositionKey::mirroredX() const
+{
+    PositionKey copy(*this);
+    copy.m_intX = -copy.m_intX;
+    return copy;
+}
+
 }

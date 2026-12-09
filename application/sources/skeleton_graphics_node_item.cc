@@ -1,5 +1,8 @@
 #include "skeleton_graphics_node_item.h"
 #include "theme.h"
+#include <QPainter>
+#include <algorithm>
+#include <cmath>
 
 SkeletonGraphicsNodeItem::SkeletonGraphicsNodeItem(Document::Profile profile)
     : m_profile(profile)
@@ -141,4 +144,32 @@ bool SkeletonGraphicsNodeItem::checked()
 bool SkeletonGraphicsNodeItem::hovered()
 {
     return m_hovered;
+}
+
+void SkeletonGraphicsNodeItem::setCutRotation(float rotation)
+{
+    m_cutRotation = rotation;
+    update();
+}
+
+void SkeletonGraphicsNodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget)
+{
+    QGraphicsEllipseItem::paint(painter, option, widget);
+    if (std::fabs(m_cutRotation) <= 1e-4f || m_deactivated)
+        return;
+
+    QPointF center = origin();
+    double r = static_cast<double>(radius());
+    double angle = static_cast<double>(m_cutRotation) * M_PI - M_PI * 0.5;
+    QPointF tip(center.x() + r * std::cos(angle), center.y() + r * std::sin(angle));
+
+    QPen tickPen(QColor(255, 200, 70, 230), 1.5);
+    tickPen.setCosmetic(true);
+    painter->save();
+    painter->setPen(tickPen);
+    painter->drawLine(center, tip);
+    painter->setBrush(QBrush(QColor(255, 200, 70, 230)));
+    double dotRadius = std::clamp(r * 0.14, 1.5, 3.0);
+    painter->drawEllipse(tip, dotRadius, dotRadius);
+    painter->restore();
 }

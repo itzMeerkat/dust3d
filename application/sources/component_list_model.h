@@ -38,6 +38,7 @@ private:
     // after DocumentWindow has already released the document.
     QPointer<const Document> m_document;
     dust3d::Uuid m_listingComponentId;
+    std::vector<dust3d::Uuid> m_visibleChildrenIds;
     std::unordered_map<dust3d::Uuid, QModelIndex> m_componentIdToIndexMap;
 };
 

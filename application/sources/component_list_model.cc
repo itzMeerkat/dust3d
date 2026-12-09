@@ -26,6 +26,9 @@ ComponentListModel::ComponentListModel(const Document* document, QObject* parent
             return;
         this->reload();
     });
+    connect(m_document.data(), &Document::partTargetChanged, this, [this](const dust3d::Uuid&) {
+        this->reload();
+    });
     connect(this, &ComponentListModel::listingComponentChanged, m_document.data(), &Document::setCurrentCanvasComponentId);
 }
 
@@ -33,10 +36,18 @@ void ComponentListModel::reload()
 {
     beginResetModel();
     m_componentIdToIndexMap.clear();
+    m_visibleChildrenIds.clear();
     const Document::Component* listingComponent = m_document ? m_document->findComponent(m_listingComponentId) : nullptr;
     if (nullptr != listingComponent) {
-        for (int i = 0; i < (int)listingComponent->childrenIds.size(); ++i) {
-            m_componentIdToIndexMap[listingComponent->childrenIds[i]] = createIndex(i, 0);
+        for (const auto& childId : listingComponent->childrenIds) {
+            const Document::Component* child = m_document->findComponent(childId);
+            if (nullptr != child && !child->linkToPartId.isNull()) {
+                const Document::Part* part = m_document->findPart(child->linkToPartId);
+                if (nullptr != part && dust3d::PartTarget::CutFace == part->target)
+                    continue;
+            }
+            m_componentIdToIndexMap[childId] = createIndex((int)m_visibleChildrenIds.size(), 0);
+            m_visibleChildrenIds.push_back(childId);
         }
     }
     endResetModel();
@@ -55,10 +66,7 @@ int ComponentListModel::rowCount(const QModelIndex& parent) const
 {
     if (parent.isValid() || !m_document)
         return 0;
-    const Document::Component* listingComponent = m_document->findComponent(m_listingComponentId);
-    if (nullptr == listingComponent)
-        return 0;
-    return (int)listingComponent->childrenIds.size();
+    return (int)m_visibleChildrenIds.size();
 }
 
 int ComponentListModel::columnCount(const QModelIndex& parent) const
@@ -72,14 +80,11 @@ const Document::Component* ComponentListModel::modelIndexToComponent(const QMode
 {
     if (!m_document || !index.isValid() || index.row() < 0 || index.column() != 0)
         return nullptr;
-    const Document::Component* listingComponent = m_document->findComponent(m_listingComponentId);
-    if (nullptr == listingComponent)
-        return nullptr;
-    if (index.row() >= (int)listingComponent->childrenIds.size()) {
-        dust3dDebug << "Component list row is out of range, size:" << listingComponent->childrenIds.size() << "row:" << index.row();
+    if (index.row() >= (int)m_visibleChildrenIds.size()) {
+        dust3dDebug << "Component list row is out of range, size:" << m_visibleChildrenIds.size() << "row:" << index.row();
         return nullptr;
     }
-    const auto& componentId = listingComponent->childrenIds[index.row()];
+    const auto& componentId = m_visibleChildrenIds[index.row()];
     const Document::Component* component = m_document->findComponent(componentId);
     if (nullptr == component) {
         dust3dDebug << "Component not found:" << componentId.toString();
@@ -92,14 +97,11 @@ const dust3d::Uuid ComponentListModel::modelIndexToComponentId(const QModelIndex
 {
     if (!m_document || !index.isValid() || index.row() < 0 || index.column() != 0)
         return dust3d::Uuid();
-    const Document::Component* listingComponent = m_document->findComponent(m_listingComponentId);
-    if (nullptr == listingComponent)
-        return dust3d::Uuid();
-    if (index.row() >= (int)listingComponent->childrenIds.size()) {
-        dust3dDebug << "Component list row is out of range, size:" << listingComponent->childrenIds.size() << "row:" << index.row();
+    if (index.row() >= (int)m_visibleChildrenIds.size()) {
+        dust3dDebug << "Component list row is out of range, size:" << m_visibleChildrenIds.size() << "row:" << index.row();
         return dust3d::Uuid();
     }
-    const auto& componentId = listingComponent->childrenIds[index.row()];
+    const auto& componentId = m_visibleChildrenIds[index.row()];
     return componentId;
 }
 

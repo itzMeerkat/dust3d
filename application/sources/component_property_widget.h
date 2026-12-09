@@ -7,6 +7,7 @@
 #include <dust3d/base/uuid.h>
 #include <memory>
 
+class QListWidget;
 class QPushButton;
 
 class ComponentPropertyWidget : public QWidget {
@@ -28,6 +29,8 @@ signals:
     void setPartTextureDetail(const dust3d::Uuid& partId, float detail);
     void setPartHairSettings(const dust3d::Uuid& partId, int strands, float thickness, float tip, float hug);
     void setPartInterpolatedState(const dust3d::Uuid& partId, bool interpolated);
+    void setPartCapsOpenState(const dust3d::Uuid& partId, bool capsOpen);
+    void setPartCutFacePreserveCenterState(const dust3d::Uuid& partId, bool preserveCenter);
     void setPartRoundState(const dust3d::Uuid& partId, bool rounded);
     void setPartCutRotation(const dust3d::Uuid& partId, float cutRotation);
     void setComponentColorImage(const dust3d::Uuid& componentId, const dust3d::Uuid& imageId);
@@ -75,6 +78,7 @@ private:
     void pickColorImageForComponents(const std::vector<dust3d::Uuid>& componentIds);
     std::vector<QPushButton*> m_cutFaceButtons;
     std::vector<QString> m_cutFaceList;
+    QListWidget* m_customCutFaceListWidget = nullptr;
     std::unique_ptr<QColorDialog> m_colorDialog;
     std::map<dust3d::Uuid, QColor> m_componentsColorsBeforeColorPicking;
 

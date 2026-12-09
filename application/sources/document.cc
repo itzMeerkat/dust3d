@@ -436,12 +436,34 @@ dust3d::Uuid Document::createNode(dust3d::Uuid nodeId, float x, float y, float z
     const Document::Node* fromNode = nullptr;
     bool newPartAdded = false;
     if (fromNodeId.isNull()) {
-        const auto newUuid = dust3d::Uuid::createUuid();
-        Document::Part& part = partMap[newUuid];
-        part.id = newUuid;
-        partId = part.id;
-        emit partAdded(partId);
-        newPartAdded = true;
+        if (m_cutFaceEditMode) {
+            auto existingPartIt = m_editingCutFacePartId.isNull() ? partMap.end() : partMap.find(m_editingCutFacePartId);
+            if (existingPartIt != partMap.end() && existingPartIt->second.target == dust3d::PartTarget::CutFace) {
+                partId = m_editingCutFacePartId;
+                existingPartIt->second.dirty = true;
+            } else {
+                const auto newUuid = dust3d::Uuid::createUuid();
+                Document::Part& part = partMap[newUuid];
+                part.id = newUuid;
+                part.target = dust3d::PartTarget::CutFace;
+                int cutFaceIndex = 1;
+                for (const auto& partEntry : partMap) {
+                    if (partEntry.first != newUuid && partEntry.second.target == dust3d::PartTarget::CutFace)
+                        ++cutFaceIndex;
+                }
+                part.name = tr("Cut Face %1").arg(cutFaceIndex);
+                partId = part.id;
+                emit partAdded(partId);
+                newPartAdded = true;
+            }
+        } else {
+            const auto newUuid = dust3d::Uuid::createUuid();
+            Document::Part& part = partMap[newUuid];
+            part.id = newUuid;
+            partId = part.id;
+            emit partAdded(partId);
+            newPartAdded = true;
+        }
     } else {
         fromNode = findNode(fromNodeId);
         if (nullptr == fromNode) {
@@ -491,8 +513,15 @@ dust3d::Uuid Document::createNode(dust3d::Uuid nodeId, float x, float y, float z
         emit edgeAdded(edge.id);
     }
 
-    if (newPartAdded)
-        addPartToComponent(partId, m_currentCanvasComponentId);
+    if (newPartAdded) {
+        addPartToComponent(partId, m_cutFaceEditMode ? dust3d::Uuid() : m_currentCanvasComponentId);
+        if (m_cutFaceEditMode) {
+            if (!partMap[partId].name.isEmpty())
+                renameComponent(partMap[partId].componentId, partMap[partId].name);
+            m_editingCutFacePartId = partId;
+            emit cutFaceEditModeChanged(m_cutFaceEditMode, m_editingCutFacePartId);
+        }
+    }
 
     emit skeletonChanged();
 
@@ -979,6 +1008,11 @@ void Document::removePartDontCareComponent(dust3d::Uuid partId)
     }
 
     partMap.erase(part);
+
+    if (partId == m_editingCutFacePartId) {
+        m_editingCutFacePartId = dust3d::Uuid();
+        emit cutFaceEditModeChanged(m_cutFaceEditMode, m_editingCutFacePartId);
+    }
 
     for (const auto& nodeId : removedNodeIds) {
         emit nodeRemoved(nodeId);
@@ -2013,13 +2047,49 @@ void Document::setNodeCutRotation(dust3d::Uuid nodeId, float cutRotation)
         qDebug() << "Node not found:" << nodeId;
         return;
     }
-    if (qFuzzyCompare(cutRotation, node->second.cutRotation))
+    if (std::fabs(cutRotation - node->second.cutRotation) < 1e-5f)
         return;
     node->second.setCutRotation(cutRotation);
     auto part = partMap.find(node->second.partId);
     if (part != partMap.end())
         part->second.dirty = true;
     emit nodeCutRotationChanged(nodeId);
+    emit skeletonChanged();
+}
+
+void Document::setNodeDeformWidth(dust3d::Uuid nodeId, float width)
+{
+    auto node = nodeMap.find(nodeId);
+    if (node == nodeMap.end()) {
+        qDebug() << "Node not found:" << nodeId;
+        return;
+    }
+    width = std::clamp(width, 0.0f, 2.0f);
+    if (std::fabs(width - node->second.deformWidth) < 1e-5f)
+        return;
+    node->second.deformWidth = width;
+    auto part = partMap.find(node->second.partId);
+    if (part != partMap.end())
+        part->second.dirty = true;
+    emit nodeDeformWidthChanged(nodeId);
+    emit skeletonChanged();
+}
+
+void Document::setNodeDeformThickness(dust3d::Uuid nodeId, float thickness)
+{
+    auto node = nodeMap.find(nodeId);
+    if (node == nodeMap.end()) {
+        qDebug() << "Node not found:" << nodeId;
+        return;
+    }
+    thickness = std::clamp(thickness, 0.0f, 2.0f);
+    if (std::fabs(thickness - node->second.deformThickness) < 1e-5f)
+        return;
+    node->second.deformThickness = thickness;
+    auto part = partMap.find(node->second.partId);
+    if (part != partMap.end())
+        part->second.dirty = true;
+    emit nodeDeformThicknessChanged(nodeId);
     emit skeletonChanged();
 }
 
@@ -2030,7 +2100,7 @@ void Document::setNodeCutFace(dust3d::Uuid nodeId, dust3d::CutFace cutFace)
         qDebug() << "Node not found:" << nodeId;
         return;
     }
-    if (node->second.cutFace == cutFace)
+    if (node->second.hasCutFaceSettings && node->second.cutFace == cutFace)
         return;
     node->second.setCutFace(cutFace);
     auto part = partMap.find(node->second.partId);
@@ -2047,7 +2117,7 @@ void Document::setNodeCutFaceLinkedId(dust3d::Uuid nodeId, dust3d::Uuid linkedId
         qDebug() << "Node not found:" << nodeId;
         return;
     }
-    if (node->second.cutFace == dust3d::CutFace::UserDefined && node->second.cutFaceLinkedId == linkedId)
+    if (node->second.hasCutFaceSettings && node->second.cutFace == dust3d::CutFace::UserDefined && node->second.cutFaceLinkedId == linkedId)
         return;
     node->second.setCutFaceLinkedId(linkedId);
     auto part = partMap.find(node->second.partId);
@@ -2213,6 +2283,10 @@ void Document::toSnapshot(dust3d::Snapshot* snapshot, const std::set<dust3d::Uui
                 part["deformUnified"] = "true";
             if (!partIt.second.interpolated)
                 part["interpolated"] = "false";
+            if (partIt.second.capsOpen)
+                part["capsOpen"] = "true";
+            if (partIt.second.cutFacePreserveCenter)
+                part["preserveCenter"] = "true";
             if (partIt.second.hard)
                 part["hard"] = "true";
             if (partIt.second.hollowThicknessAdjusted())
@@ -2233,8 +2307,9 @@ void Document::toSnapshot(dust3d::Snapshot* snapshot, const std::set<dust3d::Uui
             node["y"] = dust3d::String::fromDouble(nodeIt.second.getY());
             node["z"] = dust3d::String::fromDouble(nodeIt.second.getZ());
             node["partId"] = nodeIt.second.partId.toString();
-            if (nodeIt.second.hasCutFaceSettings) {
+            if (std::fabs(nodeIt.second.cutRotation) > 1e-6f)
                 node["cutRotation"] = dust3d::String::fromDouble(nodeIt.second.cutRotation);
+            if (nodeIt.second.hasCutFaceSettings) {
                 if (dust3d::CutFace::UserDefined == nodeIt.second.cutFace) {
                     if (!nodeIt.second.cutFaceLinkedId.isNull()) {
                         node["cutFace"] = nodeIt.second.cutFaceLinkedId.toString();
@@ -2476,6 +2551,14 @@ void Document::addFromSnapshot(const dust3d::Snapshot& snapshot, enum SnapshotSo
         const auto& interpolatedIt = partKv.second.find("interpolated");
         if (interpolatedIt != partKv.second.end())
             part.interpolated = dust3d::String::isTrue(interpolatedIt->second);
+        else
+            part.interpolated = true;
+        const auto& capsOpenIt = partKv.second.find("capsOpen");
+        if (capsOpenIt != partKv.second.end())
+            part.capsOpen = dust3d::String::isTrue(capsOpenIt->second);
+        const auto& preserveCenterIt = partKv.second.find("preserveCenter");
+        if (preserveCenterIt != partKv.second.end())
+            part.cutFacePreserveCenter = dust3d::String::isTrue(preserveCenterIt->second);
         const auto& hardIt = partKv.second.find("hard");
         if (hardIt != partKv.second.end())
             part.hard = dust3d::String::isTrue(hardIt->second);
@@ -2820,6 +2903,7 @@ void Document::silentReset()
     rootComponent = Document::Component();
     m_animations.clear();
     m_currentAnimationId = dust3d::Uuid();
+    m_editingCutFacePartId = dust3d::Uuid();
 }
 
 void Document::clearResults()
@@ -2864,6 +2948,7 @@ void Document::clearResults()
 
 void Document::reset()
 {
+    setCutFaceEditMode(false);
     silentReset();
     clearResults();
     emit cleanup();
@@ -2873,8 +2958,25 @@ void Document::reset()
 
 void Document::fromSnapshot(const dust3d::Snapshot& snapshot)
 {
+    bool wasCutFaceEditMode = m_cutFaceEditMode;
+    dust3d::Uuid previousEditingPartId = m_editingCutFacePartId;
     reset();
     addFromSnapshot(snapshot, SnapshotSource::Unknown);
+    if (wasCutFaceEditMode) {
+        dust3d::Uuid restoredPartId;
+        auto findPrev = partMap.find(previousEditingPartId);
+        if (findPrev != partMap.end() && dust3d::PartTarget::CutFace == findPrev->second.target) {
+            restoredPartId = previousEditingPartId;
+        } else {
+            for (const auto& partEntry : partMap) {
+                if (dust3d::PartTarget::CutFace == partEntry.second.target) {
+                    restoredPartId = partEntry.first;
+                    break;
+                }
+            }
+        }
+        setCutFaceEditMode(true, restoredPartId);
+    }
     emit uncheckAll();
 }
 
@@ -3255,7 +3357,8 @@ void Document::setPartXmirrorState(dust3d::Uuid partId, bool mirrored)
         return;
     part->second.xMirrored = mirrored;
     part->second.dirty = true;
-    settleOrigin();
+    if (dust3d::PartTarget::CutFace != part->second.target)
+        settleOrigin();
     emit partXmirrorStateChanged(partId);
     emit skeletonChanged();
 }
@@ -3374,6 +3477,34 @@ void Document::setPartInterpolatedState(dust3d::Uuid partId, bool interpolated)
     emit skeletonChanged();
 }
 
+void Document::setPartCapsOpenState(dust3d::Uuid partId, bool capsOpen)
+{
+    auto part = partMap.find(partId);
+    if (part == partMap.end()) {
+        qDebug() << "Part not found:" << partId;
+        return;
+    }
+    if (part->second.capsOpen == capsOpen)
+        return;
+    part->second.capsOpen = capsOpen;
+    part->second.dirty = true;
+    emit skeletonChanged();
+}
+
+void Document::setPartCutFacePreserveCenterState(dust3d::Uuid partId, bool preserveCenter)
+{
+    auto part = partMap.find(partId);
+    if (part == partMap.end()) {
+        qDebug() << "Part not found:" << partId;
+        return;
+    }
+    if (part->second.cutFacePreserveCenter == preserveCenter)
+        return;
+    part->second.cutFacePreserveCenter = preserveCenter;
+    part->second.dirty = true;
+    emit skeletonChanged();
+}
+
 void Document::setPartTarget(dust3d::Uuid partId, dust3d::PartTarget target)
 {
     auto part = partMap.find(partId);
@@ -3393,7 +3524,50 @@ void Document::setPartTarget(dust3d::Uuid partId, dust3d::PartTarget target)
         }
     }
     emit partTargetChanged(partId);
+    if (partId == m_editingCutFacePartId && dust3d::PartTarget::CutFace != target) {
+        m_editingCutFacePartId = dust3d::Uuid();
+        emit cutFaceEditModeChanged(m_cutFaceEditMode, m_editingCutFacePartId);
+    }
     emit skeletonChanged();
+}
+
+void Document::setCutFaceEditMode(bool enabled, dust3d::Uuid partId)
+{
+    if (!enabled)
+        partId = dust3d::Uuid();
+    if (m_cutFaceEditMode == enabled && m_editingCutFacePartId == partId)
+        return;
+    m_cutFaceEditMode = enabled;
+    m_editingCutFacePartId = partId;
+    emit cutFaceEditModeChanged(m_cutFaceEditMode, m_editingCutFacePartId);
+}
+
+dust3d::Uuid Document::createNewCutFacePart(const QString& name)
+{
+    const auto newUuid = dust3d::Uuid::createUuid();
+    Document::Part& part = partMap[newUuid];
+    part.id = newUuid;
+    part.target = dust3d::PartTarget::CutFace;
+    part.xMirrored = false;
+
+    QString partName = name.trimmed();
+    if (partName.isEmpty()) {
+        int cutFaceIndex = 1;
+        for (const auto& partEntry : partMap) {
+            if (partEntry.first != newUuid && partEntry.second.target == dust3d::PartTarget::CutFace)
+                ++cutFaceIndex;
+        }
+        partName = tr("Cut Face %1").arg(cutFaceIndex);
+    }
+    part.name = partName;
+
+    emit partAdded(newUuid);
+    addPartToComponent(newUuid, dust3d::Uuid());
+    renameComponent(part.componentId, partName);
+    setCutFaceEditMode(true, newUuid);
+    emit skeletonChanged();
+    saveSnapshot();
+    return newUuid;
 }
 
 void Document::setPartImportedModelId(dust3d::Uuid partId, dust3d::Uuid importedModelId)

@@ -2,6 +2,7 @@
 #include "about_widget.h"
 #include "animation_manage_widget.h"
 #include "bone_manage_widget.h"
+#include "cut_face_manage_widget.h"
 #include "cut_face_preview.h"
 #include "document.h"
 #include "document_saver.h"
@@ -16,6 +17,7 @@
 #include "human_head_template.h"
 #include "image_forever.h"
 #include "log_browser.h"
+#include "node_property_widget.h"
 #include "part_manage_widget.h"
 #include "preferences.h"
 #include "preview_overlay_controller.h"
@@ -328,6 +330,12 @@ DocumentWindow::DocumentWindow()
     partsDocker->setWidget(m_partManageWidget);
     addDockWidget(Qt::RightDockWidgetArea, partsDocker);
 
+    m_cutFacesDocker = new QDockWidget(tr("Cut Faces"), this);
+    m_cutFacesDocker->setAllowedAreas(Qt::RightDockWidgetArea);
+    m_cutFaceManageWidget = new CutFaceManageWidget(m_document);
+    m_cutFacesDocker->setWidget(m_cutFaceManageWidget);
+    addDockWidget(Qt::RightDockWidgetArea, m_cutFacesDocker);
+
     m_bonesDocker = new QDockWidget(tr("Bones"), this);
     m_bonesDocker->setAllowedAreas(Qt::RightDockWidgetArea);
     m_boneManageWidget = new BoneManageWidget(m_document);
@@ -341,7 +349,8 @@ DocumentWindow::DocumentWindow()
     m_animationsDocker->setWidget(m_animationManageWidget);
     addDockWidget(Qt::RightDockWidgetArea, m_animationsDocker);
 
-    tabifyDockWidget(partsDocker, m_bonesDocker);
+    tabifyDockWidget(partsDocker, m_cutFacesDocker);
+    tabifyDockWidget(m_cutFacesDocker, m_bonesDocker);
     tabifyDockWidget(m_bonesDocker, m_animationsDocker);
 
     // Re-raise the overlay whenever a dock tab changes, because Qt raises the
@@ -641,6 +650,13 @@ DocumentWindow::DocumentWindow()
     });
     m_windowMenu->addAction(m_showPartsListAction);
 
+    m_showCutFacesListAction = new QAction(tr("Cut Faces"), this);
+    connect(m_showCutFacesListAction, &QAction::triggered, [=]() {
+        m_cutFacesDocker->show();
+        m_cutFacesDocker->raise();
+    });
+    m_windowMenu->addAction(m_showCutFacesListAction);
+
     m_showBonesListAction = new QAction(tr("Bones"), this);
     connect(m_showBonesListAction, &QAction::triggered, [=]() {
         m_bonesDocker->show();
@@ -857,10 +873,15 @@ DocumentWindow::DocumentWindow()
     connect(m_document, &Document::edgeRemoved, canvasGraphicsWidget, &SkeletonGraphicsWidget::edgeRemoved);
     connect(m_document, &Document::nodeRadiusChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::nodeRadiusChanged);
     connect(m_document, &Document::nodeOriginChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::nodeOriginChanged);
+    connect(m_document, &Document::nodeCutRotationChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::nodeCutRotationChanged);
     connect(m_document, &Document::edgeReversed, canvasGraphicsWidget, &SkeletonGraphicsWidget::edgeReversed);
     connect(m_document, &Document::edgeNodeChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::edgeNodeChanged);
     connect(m_document, &Document::partVisibleStateChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::partVisibleStateChanged);
     connect(m_document, &Document::partDisableStateChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::partVisibleStateChanged);
+    connect(m_document, &Document::partTargetChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::partVisibleStateChanged);
+    connect(m_document, &Document::partXmirrorStateChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::partXmirrorStateChanged);
+    connect(m_document, &Document::cutFaceEditModeChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::onCutFaceEditModeChanged);
+    connect(m_document, &Document::cutFaceEditModeChanged, this, &DocumentWindow::updateTurnaroundShortcutsOverlay);
     connect(m_document, &Document::cleanup, canvasGraphicsWidget, &SkeletonGraphicsWidget::removeAllContent);
     connect(m_document, &Document::originChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::originChanged);
     connect(m_document, &Document::checkPart, canvasGraphicsWidget, &SkeletonGraphicsWidget::selectPartAllById);
@@ -877,6 +898,7 @@ DocumentWindow::DocumentWindow()
 
     connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::partComponentChecked, m_partManageWidget, &PartManageWidget::selectComponentByPartId);
     connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::showComponentPropertyRequested, m_partManageWidget, &PartManageWidget::showComponentPropertyForParts);
+    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::showNodePropertyRequested, this, &DocumentWindow::showNodePropertyForNodes);
 
     connect(m_document, &Document::skeletonChanged, m_document, &Document::generateMesh);
     connect(m_document, &Document::textureChanged, m_document, &Document::generateTexture);
@@ -906,6 +928,7 @@ DocumentWindow::DocumentWindow()
     connect(m_document, &Document::zlockStateChanged, this, &DocumentWindow::updateZlockButtonState);
     connect(m_document, &Document::radiusLockStateChanged, this, &DocumentWindow::updateRadiusLockButtonState);
 
+    connect(m_cutFacesDocker, &QDockWidget::visibilityChanged, this, &DocumentWindow::onCutFacesDockerVisibilityChanged);
     connect(m_bonesDocker, &QDockWidget::visibilityChanged, this, &DocumentWindow::onBonesDockerVisibilityChanged);
     connect(m_animationsDocker, &QDockWidget::visibilityChanged, this, &DocumentWindow::onAnimationsDockerVisibilityChanged);
 
@@ -946,32 +969,13 @@ void DocumentWindow::updateTurnaroundShortcutsOverlay()
         return;
 
     const bool hasLoadedTurnaround = !m_document->turnaround.isNull();
-    const bool hasModelContent = !m_document->partMap.empty();
-    const bool isMissingTurnaround = !hasLoadedTurnaround && !hasModelContent;
-    m_turnaroundShortcutsOverlay->setVisible(isMissingTurnaround);
+    const bool hasModelContent = !m_document->partMap.empty() || m_document->isCutFaceEditMode();
+    m_turnaroundShortcutsOverlay->setVisible(false);
     if (nullptr != m_canvasGraphicsWidget)
-        m_canvasGraphicsWidget->setCanvasAreaVisible(!isMissingTurnaround);
+        m_canvasGraphicsWidget->setCanvasAreaVisible(true);
 
     if (m_workflowReplayAction)
         m_workflowReplayAction->setEnabled(hasLoadedTurnaround || hasModelContent);
-
-    if (m_turnaroundShortcutsOverlay) {
-        if (isMissingTurnaround) {
-            const QStringList cardTitles = {
-                tr("Get started"),
-                tr("Everything is a tube"),
-                tr("Draw a tube on reference image"),
-                tr("Generate mesh from tube"),
-                tr("Let's make a new creature"),
-                tr("Let's create a monster"),
-                tr("Modeling is fun"),
-                tr("Let's finish the game"),
-                tr("No reference image, no model")
-            };
-            int index = QRandomGenerator::global()->bounded(cardTitles.size());
-            m_turnaroundShortcutsOverlay->setCardTitle(cardTitles.at(index));
-        }
-    }
 
     const QSize size = this->size();
     if (!size.isEmpty()) {
@@ -2871,4 +2875,32 @@ void DocumentWindow::onAnimationsDockerVisibilityChanged(bool visible)
 {
     Q_UNUSED(visible);
     // Placeholder for later animation-related behavior.
+}
+
+void DocumentWindow::onCutFacesDockerVisibilityChanged(bool visible)
+{
+    if (visible) {
+        dust3d::Uuid targetPartId = m_document->editingCutFacePartId();
+        const Document::Part* existing = targetPartId.isNull() ? nullptr : m_document->findPart(targetPartId);
+        if (nullptr == existing || dust3d::PartTarget::CutFace != existing->target)
+            targetPartId = m_cutFaceManageWidget->firstCutFacePartId();
+        m_document->setCutFaceEditMode(true, targetPartId);
+    } else {
+        m_document->setCutFaceEditMode(false);
+    }
+}
+
+void DocumentWindow::showNodePropertyForNodes(const std::vector<dust3d::Uuid>& nodeIds, const QPoint& globalPos)
+{
+    if (nodeIds.empty())
+        return;
+
+    auto* propertyWidget = new NodePropertyWidget(m_document, nodeIds);
+
+    m_nodePropertyMenu.reset(new QMenu(this));
+    QWidgetAction* widgetAction = new QWidgetAction(m_nodePropertyMenu.get());
+    widgetAction->setDefaultWidget(propertyWidget);
+    m_nodePropertyMenu->addAction(widgetAction);
+
+    m_nodePropertyMenu->popup(globalPos);
 }

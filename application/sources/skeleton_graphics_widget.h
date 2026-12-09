@@ -82,6 +82,7 @@ signals:
     void shortcutToggleFlatShading();
     void shortcutToggleRotation();
     void showComponentPropertyRequested(std::set<dust3d::Uuid> partIds);
+    void showNodePropertyRequested(const std::vector<dust3d::Uuid>& nodeIds, const QPoint& globalPos);
     void loadedTurnaroundImageChanged();
     void nodePicked(const dust3d::Uuid& nodeId);
 
@@ -140,6 +141,7 @@ public slots:
     void edgeRemoved(dust3d::Uuid edgeId);
     void nodeRadiusChanged(dust3d::Uuid nodeId);
     void nodeOriginChanged(dust3d::Uuid nodeId);
+    void nodeCutRotationChanged(dust3d::Uuid nodeId);
     void edgeReversed(dust3d::Uuid edgeId);
     void edgeNodeChanged(const dust3d::Uuid& edgeId);
     void turnaroundChanged();
@@ -151,6 +153,8 @@ public slots:
     void editModeChanged();
     void updateCursor();
     void partVisibleStateChanged(dust3d::Uuid partId);
+    void partXmirrorStateChanged(dust3d::Uuid partId);
+    void onCutFaceEditModeChanged(bool enabled, dust3d::Uuid partId);
     void showContextMenu(const QPoint& pos);
     void deleteSelected();
     void selectAll();
@@ -267,6 +271,14 @@ private:
     void rotateItems(const std::set<SkeletonGraphicsNodeItem*>& nodeItems, int degree, QVector2D center);
     void rotateAllSideProfile(int degree);
     bool isFloatEqual(float a, float b);
+    bool isPartVisibleInCurrentMode(const Document::Part* part) const;
+    bool isCutFaceEmptyState() const;
+    bool isActiveCutFaceMirrored() const;
+    float cutFaceSymmetryAxisX() const;
+    float modelSymmetryAxisX() const;
+    void updateCutFaceGuides();
+    void updateCutFaceMirrorPreview();
+    void updateModelMirrorPreview();
 
 private:
     const Document* m_document = nullptr;
@@ -319,6 +331,12 @@ private:
     std::set<dust3d::Uuid> m_deferredRemoveNodeIds;
     std::set<dust3d::Uuid> m_deferredRemoveEdgeIds;
     std::unique_ptr<QMenu> m_contextMenu;
+    QGraphicsLineItem* m_cutFaceHorizontalAxisItem = nullptr;
+    QGraphicsLineItem* m_cutFaceSymmetryAxisItem = nullptr;
+    QGraphicsLineItem* m_modelSymmetryAxisItem = nullptr;
+    QGraphicsSimpleTextItem* m_cutFaceEmptyHintItem = nullptr;
+    std::vector<QGraphicsItem*> m_cutFaceMirrorPreviewItems;
+    std::vector<QGraphicsItem*> m_modelMirrorPreviewItems;
 };
 
 class SkeletonGraphicsContainerWidget : public QWidget {

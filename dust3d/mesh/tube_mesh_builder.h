@@ -41,6 +41,7 @@ public:
         bool frontEndRounded = false;
         bool backEndRounded = false;
         bool interpolationEnabled = true;
+        bool capsOpen = false;
     };
 
     TubeMeshBuilder(const BuildParameters& buildParameters, std::vector<MeshNode>&& nodes, bool isCircle);
@@ -57,6 +58,7 @@ private:
     std::vector<Vector3> m_nodePositions;
     std::vector<Vector3> m_nodeForwardDirections;
     std::vector<double> m_nodeForwardDistances;
+    std::vector<Vector3> m_nodeFrameUs;
     std::vector<Uuid> m_generatedVertexSources;
     std::vector<Vector3> m_generatedVertices;
     std::vector<std::vector<size_t>> m_generatedFaces;
@@ -65,12 +67,18 @@ private:
     bool m_isCircle = false;
     double m_maxNodeRadius = 0.0;
     bool preprocessNodes();
+    static std::vector<Vector2> resampleCutFaceByPerimeter(const std::vector<Vector2>& polygon, size_t targetCount);
+    void normalizePerNodeCutFaces();
     void buildNodePositionAndDirections();
+    void buildNodeFrames();
     std::vector<Vector3> buildCutFaceVertices(const Vector3& origin,
+        const std::vector<Vector2>& cutFace,
         double radius,
         const Vector3& forwardDirection,
+        const Vector3& frameU,
         double nodeDeformWidth = 1.0,
-        double nodeDeformThickness = 1.0);
+        double nodeDeformThickness = 1.0,
+        double nodeCutRotation = 0.0);
     void turnSingleNodeToTube();
     void applyRoundEnd();
     bool applyInterpolation(size_t maxNodes);

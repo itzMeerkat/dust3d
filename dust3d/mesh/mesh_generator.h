@@ -119,6 +119,8 @@ public:
         std::map<std::string, std::unique_ptr<MeshState>> cachedCombination;
         // Wrap surfaces and weights by their inputs (see WrapMeshBuilder::Cache).
         WrapMeshBuilder::Cache wrapCache;
+        bool usePostBooleanSymmetry = false;
+        bool postBooleanKeepPositiveX = true;
     };
 
     struct ComponentPreview {
@@ -175,6 +177,9 @@ private:
     std::map<std::string, std::set<std::string>> m_partEdgeIds;
     bool m_isSuccessful = false;
     bool m_cacheEnabled = false;
+    bool m_usePostBooleanSymmetry = false;
+    bool m_postBooleanKeepPositiveX = true;
+    std::set<std::string> m_deferredMirrorPartIds;
     float m_smoothShadingThresholdAngleDegrees = 60;
     uint64_t m_id = 0;
     std::map<std::string, ImportedModelData> m_importedModelData;
@@ -252,6 +257,7 @@ private:
     void cutFaceStringToCutTemplate(const std::string& cutFaceString, std::vector<Vector2>& cutTemplate);
     void postprocessObject(Object* object);
     void preprocessMirror();
+    void applySnapshotMirrorForParts(const std::set<std::string>& partIdsToMirror);
     std::string reverseUuid(const std::string& uuidString);
     static bool seamReportEnabled();
     std::string componentDisplayName(const std::string& componentIdString);

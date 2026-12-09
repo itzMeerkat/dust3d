@@ -30,6 +30,7 @@
 #include <dust3d/mesh/hair_builder.h>
 #include <dust3d/mesh/mesh_generator.h>
 #include <dust3d/mesh/mesh_recombiner.h>
+#include <dust3d/mesh/mesh_symmetrizer.h>
 #include <dust3d/mesh/rope_mesh.h>
 #include <dust3d/mesh/smooth_normal.h>
 #include <dust3d/mesh/spine_deformer.h>
@@ -470,8 +471,8 @@ void MeshGenerator::cutFaceStringToCutTemplate(const std::string& cutFaceString,
                 }
                 auto& node = findNode->second;
                 float radius = String::toFloat(String::valueOrEmpty(node, "radius"));
-                float x = (String::toFloat(String::valueOrEmpty(node, "x")) - m_mainProfileMiddleX);
-                float y = (m_mainProfileMiddleY - String::toFloat(String::valueOrEmpty(node, "y")));
+                float x = (String::toFloat(String::valueOrEmpty(node, "x")) - 0.5f);
+                float y = (0.5f - String::toFloat(String::valueOrEmpty(node, "y")));
                 cutFaceNodeMap.insert({ nodeIdString, std::make_tuple(radius, x, y) });
             }
             // Build edge link
@@ -558,8 +559,35 @@ void MeshGenerator::cutFaceStringToCutTemplate(const std::string& cutFaceString,
                 loopNodeLink(endPointNodeIdString);
             }
             // Fetch points from linked nodes
-            std::vector<std::string> cutTemplateNames;
-            cutFacePointsFromNodes(cutTemplate, cutFaceNodes, isRing, &cutTemplateNames);
+            bool xMirrored = String::isTrue(String::valueOrEmpty(findCutFaceLinkedPart->second, "xMirrored"));
+            bool preserveCenter = String::isTrue(String::valueOrEmpty(findCutFaceLinkedPart->second, "preserveCenter"));
+            if (xMirrored && !isRing && cutFaceNodes.size() >= 2) {
+                constexpr float axisSnapEpsilon = 0.005f;
+                for (const auto& it : cutFaceNodes) {
+                    float x = std::get<1>(it);
+                    float y = std::get<2>(it);
+                    if (std::fabs(x) <= axisSnapEpsilon)
+                        x = 0.0f;
+                    cutTemplate.push_back(Vector2(x, y));
+                }
+                for (auto it = cutFaceNodes.rbegin(); it != cutFaceNodes.rend(); ++it) {
+                    float x = std::get<1>(*it);
+                    float y = std::get<2>(*it);
+                    if (std::fabs(x) <= axisSnapEpsilon)
+                        continue;
+                    cutTemplate.push_back(Vector2(-x, y));
+                }
+                if (cutTemplate.size() >= 3) {
+                    normalizeCutFacePoints(&cutTemplate, preserveCenter);
+                } else {
+                    cutTemplate.clear();
+                    std::vector<std::string> cutTemplateNames;
+                    cutFacePointsFromNodes(cutTemplate, cutFaceNodes, isRing, &cutTemplateNames, preserveCenter);
+                }
+            } else {
+                std::vector<std::string> cutTemplateNames;
+                cutFacePointsFromNodes(cutTemplate, cutFaceNodes, isRing, &cutTemplateNames, preserveCenter);
+            }
         }
     }
     if (cutTemplate.size() < 3) {
@@ -632,6 +660,16 @@ bool MeshGenerator::fetchPartOrderedNodes(const std::string& partIdString, bool 
         std::string nodeDeformThickness = String::valueOrEmpty(node, "deformThickness");
         if (!nodeDeformThickness.empty() && String::toFloat(nodeDeformThickness) > 0)
             builderNodes.back().deformThickness = String::toFloat(nodeDeformThickness);
+        std::string nodeCutRotation = String::valueOrEmpty(node, "cutRotation");
+        if (!nodeCutRotation.empty())
+            builderNodes.back().cutRotation = String::toFloat(nodeCutRotation) * Math::Pi;
+        std::string nodeCutFaceString = String::valueOrEmpty(node, "cutFace");
+        if (!nodeCutFaceString.empty()) {
+            std::vector<Vector2> nodeCutTemplate;
+            cutFaceStringToCutTemplate(nodeCutFaceString, nodeCutTemplate);
+            if (nodeCutTemplate.size() >= 3)
+                builderNodes.back().cutFace = std::move(nodeCutTemplate);
+        }
     }
 
     if (builderNodes.empty()) {
@@ -1056,6 +1094,68 @@ std::unique_ptr<MeshState> MeshGenerator::combinePartMesh(const std::string& par
     if (!fetchPartOrderedNodes(searchPartIdString, !__mirrorFromPartId.empty(), &meshNodes, &isCircle))
         return nullptr;
 
+    if (chamfered || subdived) {
+        for (auto& meshNode : meshNodes) {
+            if (meshNode.cutFace.empty())
+                continue;
+            if (chamfered)
+                chamferFace(&meshNode.cutFace);
+            if (subdived)
+                subdivideFace(&meshNode.cutFace);
+        }
+    }
+
+    if (PartTarget::Model == target && String::isTrue(String::valueOrEmpty(part, "__mergedXMirror")) && !isCircle && !meshNodes.empty()) {
+        auto isOnAxis = [](const MeshNode& n) {
+            return std::fabs(n.origin.x()) <= std::max(0.015, n.radius);
+        };
+        auto makeMirroredNode = [&](const MeshNode& n) {
+            MeshNode m = n;
+            m.origin.setX(-m.origin.x());
+            m.sourceId = Uuid(reverseUuid(to_string(n.sourceId)));
+            m.cutRotation = -m.cutRotation;
+            return m;
+        };
+        if (meshNodes.size() == 1) {
+            meshNodes.front().origin.setX(0.0);
+        } else {
+            bool startOnAxis = isOnAxis(meshNodes.front());
+            bool endOnAxis = isOnAxis(meshNodes.back());
+            if (startOnAxis && endOnAxis) {
+                meshNodes.front().origin.setX(0.0);
+                meshNodes.back().origin.setX(0.0);
+                bool hasOffAxisInterior = false;
+                for (size_t i = 1; i + 1 < meshNodes.size(); ++i) {
+                    if (!isOnAxis(meshNodes[i])) {
+                        hasOffAxisInterior = true;
+                        break;
+                    }
+                }
+                if (!hasOffAxisInterior) {
+                    for (auto& n : meshNodes)
+                        n.origin.setX(0.0);
+                } else {
+                    for (size_t i = meshNodes.size() - 1; i > 1; --i)
+                        meshNodes.push_back(makeMirroredNode(meshNodes[i - 1]));
+                    isCircle = true;
+                }
+            } else if (startOnAxis) {
+                meshNodes.front().origin.setX(0.0);
+                std::vector<MeshNode> merged;
+                merged.reserve(meshNodes.size() * 2 - 1);
+                for (size_t i = meshNodes.size(); i > 1; --i)
+                    merged.push_back(makeMirroredNode(meshNodes[i - 1]));
+                for (const auto& n : meshNodes)
+                    merged.push_back(n);
+                meshNodes = std::move(merged);
+            } else if (endOnAxis) {
+                meshNodes.back().origin.setX(0.0);
+                for (size_t i = meshNodes.size() - 1; i > 0; --i)
+                    meshNodes.push_back(makeMirroredNode(meshNodes[i - 1]));
+            }
+        }
+    }
+
     auto& partCache = m_cacheContext->parts[partIdString];
     partCache.reset();
 
@@ -1083,6 +1183,7 @@ std::unique_ptr<MeshState> MeshGenerator::combinePartMesh(const std::string& par
         buildParameters.cutFace = cutTemplate;
         buildParameters.frontEndRounded = buildParameters.backEndRounded = rounded;
         buildParameters.interpolationEnabled = interpolated;
+        buildParameters.capsOpen = String::isTrue(String::valueOrEmpty(part, "capsOpen"));
         tubeMeshBuilder = std::make_unique<TubeMeshBuilder>(buildParameters, std::move(meshNodes), isCircle);
         tubeMeshBuilder->build();
         partCache.vertices = tubeMeshBuilder->generatedVertices();
@@ -2701,11 +2802,181 @@ void MeshGenerator::interpolateEdgesAroundJoints()
 
 void MeshGenerator::preprocessMirror()
 {
+    m_usePostBooleanSymmetry = false;
+    m_postBooleanKeepPositiveX = true;
+    m_deferredMirrorPartIds.clear();
+
+    std::map<std::string, std::vector<std::string>> partNodesMap;
+    for (const auto& nodeIt : m_snapshot->nodes) {
+        std::string partId = String::valueOrEmpty(nodeIt.second, "partId");
+        if (!partId.empty())
+            partNodesMap[partId].push_back(nodeIt.first);
+    }
+    std::map<std::string, size_t> nodeDegreeMap;
+    for (const auto& edgeIt : m_snapshot->edges) {
+        std::string fromId = String::valueOrEmpty(edgeIt.second, "from");
+        std::string toId = String::valueOrEmpty(edgeIt.second, "to");
+        if (!fromId.empty())
+            ++nodeDegreeMap[fromId];
+        if (!toId.empty())
+            ++nodeDegreeMap[toId];
+    }
+
+    // Track parts that are exclusively uncombined (or wraps) so post-boolean symmetry
+    // does not suppress their mirror cloning or combine across unsupported features.
+    std::set<std::string> uncombinedPartIds;
+    std::set<std::string> combinablePartIds;
+    bool hasWrapComponent = false;
+    std::function<void(const std::string&, bool)> classifyComponentSubtree;
+    classifyComponentSubtree = [&](const std::string& componentIdString, bool inUncombined) {
+        const auto* comp = findComponent(componentIdString);
+        if (nullptr == comp)
+            return;
+        bool isDisabled = String::isTrue(String::valueOrEmpty(*comp, "disabled"));
+        if (isDisabled)
+            return;
+        if (isWrapComponent(comp))
+            hasWrapComponent = true;
+        bool subtreeUncombined = inUncombined || (CombineMode::Uncombined == componentCombineMode(comp));
+        if ("partId" == String::valueOrEmpty(*comp, "linkDataType")) {
+            std::string partIdString = String::valueOrEmpty(*comp, "linkData");
+            if (!partIdString.empty()) {
+                if (subtreeUncombined)
+                    uncombinedPartIds.insert(partIdString);
+                else
+                    combinablePartIds.insert(partIdString);
+            }
+        }
+        for (const auto& childId : String::split(String::valueOrEmpty(*comp, "children"), ',')) {
+            if (!childId.empty())
+                classifyComponentSubtree(childId, subtreeUncombined);
+        }
+    };
+    classifyComponentSubtree(to_string(Uuid()), false);
+
+    // Mark axis-touching Model mirrored parts for single-tube path merge,
+    // and evaluate whether the combinable model is eligible for post-boolean X-symmetry.
+    bool canUsePostBoolean = !hasWrapComponent;
+    bool hasMirroredCombinableModel = false;
+    bool sawPositiveMirrored = false;
+    bool sawNegativeMirrored = false;
+    const float axisTolerance = 0.002f;
+
+    std::set<std::string> mergedMirrorPartIds;
+    for (auto& partIt : m_snapshot->parts) {
+        if (String::isTrue(String::valueOrEmpty(partIt.second, "disabled")))
+            continue;
+        auto target = PartTargetFromString(String::valueOrEmpty(partIt.second, "target").c_str());
+        if (PartTarget::CutFace == target || PartTarget::Paint == target)
+            continue;
+        bool isUncombinedOnly = (combinablePartIds.count(partIt.first) == 0 && uncombinedPartIds.count(partIt.first) > 0);
+        if (isUncombinedOnly)
+            continue;
+
+        if (PartTarget::StitchingLine == target
+            || PartTarget::StitchingLoop == target
+            || PartTarget::ImportedModel == target
+            || PartTarget::Hair == target) {
+            canUsePostBoolean = false;
+            continue;
+        }
+        if (PartTarget::Model != target) {
+            canUsePostBoolean = false;
+            continue;
+        }
+
+        bool xMirrored = String::isTrue(String::valueOrEmpty(partIt.second, "xMirrored"));
+        const auto& nodeIds = partNodesMap[partIt.first];
+
+        bool shouldMergePath = false;
+        if (xMirrored) {
+            auto isNodeOnAxis = [&](const std::string& nodeId) {
+                auto findNode = m_snapshot->nodes.find(nodeId);
+                if (findNode == m_snapshot->nodes.end())
+                    return false;
+                float x = String::toFloat(String::valueOrEmpty(findNode->second, "x")) - m_mainProfileMiddleX;
+                float radius = String::toFloat(String::valueOrEmpty(findNode->second, "radius"));
+                return std::fabs(x) <= std::max(0.015f, radius);
+            };
+            if (nodeIds.size() == 1) {
+                shouldMergePath = isNodeOnAxis(nodeIds.front());
+            } else if (nodeIds.size() >= 2) {
+                for (const auto& nodeId : nodeIds) {
+                    if (nodeDegreeMap[nodeId] == 1 && isNodeOnAxis(nodeId)) {
+                        shouldMergePath = true;
+                        break;
+                    }
+                }
+            }
+            if (shouldMergePath) {
+                partIt.second["__mergedXMirror"] = "true";
+                mergedMirrorPartIds.insert(partIt.first);
+            }
+        }
+
+        bool hasPosX = false;
+        bool hasNegX = false;
+        for (const auto& nodeId : nodeIds) {
+            auto findNode = m_snapshot->nodes.find(nodeId);
+            if (findNode == m_snapshot->nodes.end())
+                continue;
+            float x = String::toFloat(String::valueOrEmpty(findNode->second, "x")) - m_mainProfileMiddleX;
+            if (x > axisTolerance)
+                hasPosX = true;
+            else if (x < -axisTolerance)
+                hasNegX = true;
+        }
+
+        if (xMirrored) {
+            hasMirroredCombinableModel = true;
+            if (!shouldMergePath && hasPosX && hasNegX) {
+                canUsePostBoolean = false;
+            } else {
+                if (hasPosX && !hasNegX)
+                    sawPositiveMirrored = true;
+                else if (hasNegX && !hasPosX)
+                    sawNegativeMirrored = true;
+            }
+        } else {
+            if (hasPosX || hasNegX)
+                canUsePostBoolean = false;
+        }
+    }
+
+    if (canUsePostBoolean && hasMirroredCombinableModel && !(sawPositiveMirrored && sawNegativeMirrored)) {
+        m_usePostBooleanSymmetry = true;
+        m_postBooleanKeepPositiveX = sawNegativeMirrored ? false : true;
+    }
+
+    std::set<std::string> immediateMirrorPartIds;
+    for (const auto& partIt : m_snapshot->parts) {
+        auto target = PartTargetFromString(String::valueOrEmpty(partIt.second, "target").c_str());
+        if (PartTarget::CutFace == target)
+            continue;
+        if (!String::isTrue(String::valueOrEmpty(partIt.second, "xMirrored")))
+            continue;
+        if (mergedMirrorPartIds.count(partIt.first) > 0)
+            continue;
+        bool isUncombinedOnly = (combinablePartIds.count(partIt.first) == 0 && uncombinedPartIds.count(partIt.first) > 0);
+        if (m_usePostBooleanSymmetry && !isUncombinedOnly && PartTarget::Model == target) {
+            m_deferredMirrorPartIds.insert(partIt.first);
+        } else {
+            immediateMirrorPartIds.insert(partIt.first);
+        }
+    }
+
+    applySnapshotMirrorForParts(immediateMirrorPartIds);
+}
+
+void MeshGenerator::applySnapshotMirrorForParts(const std::set<std::string>& partIdsToMirror)
+{
+    if (partIdsToMirror.empty())
+        return;
+
     std::vector<std::map<std::string, std::string>> newParts;
     std::map<std::string, std::string> partOldToNewMap;
-    for (auto& partIt : m_snapshot->parts) {
-        bool xMirrored = String::isTrue(String::valueOrEmpty(partIt.second, "xMirrored"));
-        if (!xMirrored)
+    for (const auto& partIt : m_snapshot->parts) {
+        if (partIdsToMirror.count(partIt.first) == 0)
             continue;
         std::map<std::string, std::string> mirroredPart = partIt.second;
 
@@ -3025,6 +3296,11 @@ void MeshGenerator::generate()
         needDeleteCacheContext = true;
     } else {
         m_cacheEnabled = true;
+        if (m_cacheContext->usePostBooleanSymmetry != m_usePostBooleanSymmetry
+            || m_cacheContext->postBooleanKeepPositiveX != m_postBooleanKeepPositiveX) {
+            m_cacheContext->cachedCombination.clear();
+            m_cacheContext->components.clear();
+        }
         for (auto it = m_cacheContext->parts.begin(); it != m_cacheContext->parts.end();) {
             if (m_snapshot->parts.find(it->first) == m_snapshot->parts.end()) {
                 auto mirrorFrom = m_cacheContext->partMirrorIdMap.find(it->first);
@@ -3055,6 +3331,8 @@ void MeshGenerator::generate()
             it++;
         }
     }
+    m_cacheContext->usePostBooleanSymmetry = m_usePostBooleanSymmetry;
+    m_cacheContext->postBooleanKeepPositiveX = m_postBooleanKeepPositiveX;
 
     collectParts();
     checkDirtyFlags();
@@ -3088,11 +3366,117 @@ void MeshGenerator::generate()
     if (nullptr != combinedMesh) {
         combinedMesh->fetch(combinedVertices, combinedFaces);
         m_object->seamTriangleUvs = combinedMesh->seamTriangleUvs;
-        recoverQuads(combinedVertices, combinedFaces, componentCache.sharedQuadEdges, m_object->triangleAndQuads);
+        if (m_usePostBooleanSymmetry) {
+            MeshSymmetrizer::symmetrizeHalfMesh(combinedVertices, combinedFaces, m_postBooleanKeepPositiveX);
+
+            const double keepSign = m_postBooleanKeepPositiveX ? 1.0 : -1.0;
+            auto isPartMirrored = [&](const std::string& partIdString) -> bool {
+                auto it = m_snapshot->parts.find(partIdString);
+                if (it == m_snapshot->parts.end())
+                    return false;
+                return String::isTrue(String::valueOrEmpty(it->second, "xMirrored"));
+            };
+
+            std::map<Uuid, Uuid> nodeMirrorMap;
+            for (const auto& it : componentCache.nodeMap) {
+                std::string partId;
+                auto nodeSnapIt = m_snapshot->nodes.find(it.first.toString());
+                if (nodeSnapIt != m_snapshot->nodes.end())
+                    partId = String::valueOrEmpty(nodeSnapIt->second, "partId");
+                if (!partId.empty() && isPartMirrored(partId)) {
+                    Uuid mirroredNodeId(reverseUuid(it.first.toString()));
+                    nodeMirrorMap.emplace(it.first, mirroredNodeId);
+                    ObjectNode mirroredObjNode = it.second;
+                    mirroredObjNode.origin.setX(-mirroredObjNode.origin.x());
+                    m_object->nodeMap[mirroredNodeId] = mirroredObjNode;
+                } else {
+                    nodeMirrorMap.emplace(it.first, it.first);
+                }
+            }
+
+            for (const auto& it : componentCache.positionToNodeIdMap) {
+                if (keepSign * it.first.intX() < 0)
+                    continue;
+                if (it.first.intX() == 0)
+                    continue;
+                auto mirrorIdIt = nodeMirrorMap.find(it.second);
+                Uuid mirroredNodeId = (mirrorIdIt != nodeMirrorMap.end()) ? mirrorIdIt->second : it.second;
+                m_object->positionToNodeIdMap[it.first.mirroredX()] = mirroredNodeId;
+            }
+
+            for (const auto& it : componentCache.positionToVertexAttribute) {
+                if (keepSign * it.first.intX() < 0 || it.first.intX() == 0)
+                    continue;
+                m_object->positionToVertexAttribute[it.first.mirroredX()] = it.second;
+            }
+
+            if (!m_object->nodeMap.empty()) {
+                for (const auto& v : combinedVertices) {
+                    PositionKey key(v);
+                    if (m_object->positionToNodeIdMap.find(key) != m_object->positionToNodeIdMap.end())
+                        continue;
+                    if (m_object->positionToVertexAttribute.find(key) != m_object->positionToVertexAttribute.end())
+                        continue;
+                    double bestDistSq = std::numeric_limits<double>::max();
+                    Uuid bestNodeId;
+                    for (const auto& nodeIt : m_object->nodeMap) {
+                        double distSq = (nodeIt.second.origin - v).lengthSquared();
+                        if (distSq < bestDistSq) {
+                            bestDistSq = distSq;
+                            bestNodeId = nodeIt.first;
+                        }
+                    }
+                    if (!bestNodeId.isNull())
+                        m_object->positionToNodeIdMap.emplace(key, bestNodeId);
+                }
+            }
+
+            auto sharedQuadEdges = componentCache.sharedQuadEdges;
+            for (const auto& edge : componentCache.sharedQuadEdges)
+                sharedQuadEdges.emplace(edge.first.mirroredX(), edge.second.mirroredX());
+
+            auto mirrorTriKey = [](const std::array<PositionKey, 3>& tri) -> std::array<PositionKey, 3> {
+                return { tri[2].mirroredX(), tri[1].mirroredX(), tri[0].mirroredX() };
+            };
+
+            const size_t origSeamCount = m_object->seamTriangleUvs.size();
+            m_object->seamTriangleUvs.reserve(origSeamCount * 2);
+            for (size_t i = 0; i < origSeamCount; ++i) {
+                std::set<std::array<PositionKey, 3>> mirFirst;
+                std::set<std::array<PositionKey, 3>> mirSecond;
+                for (const auto& tri : m_object->seamTriangleUvs[i].first)
+                    mirFirst.insert(mirrorTriKey(tri));
+                for (const auto& tri : m_object->seamTriangleUvs[i].second)
+                    mirSecond.insert(mirrorTriKey(tri));
+                m_object->seamTriangleUvs.emplace_back(std::move(mirFirst), std::move(mirSecond));
+            }
+
+            for (const auto& compUvIt : componentCache.componentTriangleUvs) {
+                const Uuid& compId = compUvIt.first;
+                const auto* comp = findComponent(compId.toString());
+                bool isMirroredComp = false;
+                if (comp && "partId" == String::valueOrEmpty(*comp, "linkDataType"))
+                    isMirroredComp = isPartMirrored(String::valueOrEmpty(*comp, "linkData"));
+                Uuid mirroredCompId = isMirroredComp ? Uuid(reverseUuid(compId.toString())) : compId;
+                auto& targetMap = m_object->componentTriangleUvs[mirroredCompId];
+                for (const auto& triUvIt : compUvIt.second) {
+                    const auto& tri = triUvIt.first;
+                    const auto& uv = triUvIt.second;
+                    targetMap.emplace(mirrorTriKey(tri), std::array<Vector2, 3> { uv[2], uv[1], uv[0] });
+                }
+            }
+
+            recoverQuads(combinedVertices, combinedFaces, sharedQuadEdges, m_object->triangleAndQuads);
+        } else {
+            recoverQuads(combinedVertices, combinedFaces, componentCache.sharedQuadEdges, m_object->triangleAndQuads);
+        }
         recoverSeamQuads(combinedVertices, m_object->seamTriangleUvs, m_object->triangleAndQuads);
         m_object->vertices = combinedVertices;
         m_object->triangles = combinedFaces;
     }
+
+    if (m_usePostBooleanSymmetry && !m_deferredMirrorPartIds.empty())
+        applySnapshotMirrorForParts(m_deferredMirrorPartIds);
 
     // Recursively check uncombined components
     collectUncombinedComponent(to_string(Uuid()));

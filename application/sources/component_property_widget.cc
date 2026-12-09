@@ -16,12 +16,16 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QPointer>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QVBoxLayout>
 #include <QtGlobal>
+#include <algorithm>
+#include <limits>
 #include <set>
 #include <unordered_set>
 
@@ -151,6 +155,27 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
                 usageLabel->setText(tr("Used by %1 parts").arg(usageCount));
             usageLabel->setStyleSheet("color: gray; font-style: italic;");
             partRoleVLayout->addWidget(usageLabel);
+
+            QCheckBox* cutFaceMirrorBox = new QCheckBox();
+            Theme::initCheckbox(cutFaceMirrorBox);
+            cutFaceMirrorBox->setText(tr("Mirrored (X)"));
+            cutFaceMirrorBox->setChecked(m_part->xMirrored);
+            connect(cutFaceMirrorBox, checkboxStateChangedSignal, this, [=]() {
+                emit setPartXmirrorState(m_partId, cutFaceMirrorBox->isChecked());
+                emit groupOperationAdded();
+            });
+            partRoleVLayout->addWidget(cutFaceMirrorBox);
+
+            QCheckBox* preserveCenterBox = new QCheckBox();
+            Theme::initCheckbox(preserveCenterBox);
+            preserveCenterBox->setText(tr("Preserve center"));
+            preserveCenterBox->setToolTip(tr("Keep offset from the 2D canvas center instead of re-centering by bounding box"));
+            preserveCenterBox->setChecked(m_part->cutFacePreserveCenter);
+            connect(preserveCenterBox, checkboxStateChangedSignal, this, [=]() {
+                emit setPartCutFacePreserveCenterState(m_partId, preserveCenterBox->isChecked());
+                emit groupOperationAdded();
+            });
+            partRoleVLayout->addWidget(preserveCenterBox);
         }
 
         partRoleGroupBox = new QGroupBox(tr("Part Role"));
@@ -241,44 +266,83 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
     QGroupBox* cutFaceGroupBox = nullptr;
     if (nullptr != m_part && dust3d::PartTarget::Model == m_part->target) {
         FlowLayout* cutFaceIconLayout = new FlowLayout(nullptr, 0, 0);
-        m_document->collectCutFaceList(m_cutFaceList);
-        m_cutFaceButtons.resize(m_cutFaceList.size());
-        for (size_t i = 0; i < m_cutFaceList.size(); ++i) {
-            QString cutFaceString = m_cutFaceList[i];
+        std::vector<QString> allCutFaces;
+        m_document->collectCutFaceList(allCutFaces);
+        m_cutFaceList.clear();
+        m_cutFaceButtons.clear();
+        std::vector<dust3d::Uuid> customCutFacePartIds;
+        for (const auto& cutFaceString : allCutFaces) {
             dust3d::Uuid cutFacePartId(cutFaceString.toUtf8().constData());
-            QPushButton* button = new QPushButton;
-            button->setIconSize(QSize(Theme::toolIconSize * 0.75, Theme::toolIconSize * 0.75));
             if (cutFacePartId.isNull()) {
+                size_t presetIndex = m_cutFaceList.size();
+                m_cutFaceList.push_back(cutFaceString);
                 dust3d::CutFace cutFace = dust3d::CutFaceFromString(cutFaceString.toUtf8().constData());
+                QPushButton* button = new QPushButton;
+                button->setIconSize(QSize(Theme::toolIconSize * 0.75, Theme::toolIconSize * 0.75));
                 button->setIcon(QIcon(QPixmap::fromImage(*cutFacePreviewImage(cutFace))));
                 connect(button, &QPushButton::clicked, [=]() {
-                    updateCutFaceButtonState(i);
+                    updateCutFaceButtonState(presetIndex);
+                    if (nullptr != m_customCutFaceListWidget) {
+                        QSignalBlocker blocker(m_customCutFaceListWidget);
+                        m_customCutFaceListWidget->clearSelection();
+                        m_customCutFaceListWidget->setCurrentItem(nullptr);
+                    }
                     emit setPartCutFace(m_partId, cutFace);
                     emit groupOperationAdded();
                 });
+                cutFaceIconLayout->addWidget(button);
+                m_cutFaceButtons.push_back(button);
             } else {
-                const Document::Part* part = m_document->findPart(cutFacePartId);
-                if (nullptr != part) {
-                    const Document::Component* component = m_document->findComponent(part->componentId);
-                    if (nullptr != component)
-                        button->setIcon(QIcon(component->previewPixmap));
-                }
-                connect(button, &QPushButton::clicked, [=]() {
-                    updateCutFaceButtonState(i);
-                    emit setPartCutFaceLinkedId(m_partId, cutFacePartId);
-                    emit groupOperationAdded();
-                });
+                customCutFacePartIds.push_back(cutFacePartId);
             }
-            cutFaceIconLayout->addWidget(button);
-            m_cutFaceButtons[i] = button;
         }
-        for (size_t i = 0; i < m_cutFaceList.size(); ++i) {
-            if (dust3d::CutFace::UserDefined == m_part->cutFace) {
-                if (QString(m_part->cutFaceLinkedId.toString().c_str()) == m_cutFaceList[i]) {
-                    updateCutFaceButtonState(i);
-                    break;
-                }
-            } else if (i < (int)dust3d::CutFace::UserDefined) {
+
+        if (!customCutFacePartIds.empty()) {
+            m_customCutFaceListWidget = new QListWidget;
+            m_customCutFaceListWidget->setIconSize(QSize(32, 32));
+            m_customCutFaceListWidget->setSpacing(2);
+            m_customCutFaceListWidget->setSelectionMode(QAbstractItemView::SingleSelection);
+            int customIndex = 1;
+            QListWidgetItem* selectedCustomItem = nullptr;
+            for (const auto& cutFacePartId : customCutFacePartIds) {
+                const Document::Part* part = m_document->findPart(cutFacePartId);
+                const Document::Component* component = (nullptr != part) ? m_document->findComponent(part->componentId) : nullptr;
+                QString displayName;
+                if (nullptr != component && !component->name.trimmed().isEmpty())
+                    displayName = component->name;
+                else if (nullptr != part && !part->name.trimmed().isEmpty())
+                    displayName = part->name;
+                else
+                    displayName = tr("Cut Face %1").arg(customIndex);
+                ++customIndex;
+
+                QListWidgetItem* item = new QListWidgetItem(displayName);
+                if (nullptr != component && !component->previewPixmap.isNull())
+                    item->setIcon(QIcon(component->previewPixmap));
+                item->setData(Qt::UserRole, QString::fromStdString(cutFacePartId.toString()));
+                m_customCutFaceListWidget->addItem(item);
+
+                if (dust3d::CutFace::UserDefined == m_part->cutFace && m_part->cutFaceLinkedId == cutFacePartId)
+                    selectedCustomItem = item;
+            }
+            int listHeight = std::min<int>(136, std::max<int>(44, (int)customCutFacePartIds.size() * 40 + 8));
+            m_customCutFaceListWidget->setFixedHeight(listHeight);
+            if (nullptr != selectedCustomItem) {
+                QSignalBlocker blocker(m_customCutFaceListWidget);
+                m_customCutFaceListWidget->setCurrentItem(selectedCustomItem);
+            }
+            connect(m_customCutFaceListWidget, &QListWidget::itemClicked, this, [=](QListWidgetItem* item) {
+                if (nullptr == item)
+                    return;
+                updateCutFaceButtonState(std::numeric_limits<size_t>::max());
+                dust3d::Uuid linkedId(item->data(Qt::UserRole).toString().toUtf8().constData());
+                emit setPartCutFaceLinkedId(m_partId, linkedId);
+                emit groupOperationAdded();
+            });
+        }
+
+        if (dust3d::CutFace::UserDefined != m_part->cutFace) {
+            for (size_t i = 0; i < m_cutFaceList.size(); ++i) {
                 if ((size_t)m_part->cutFace == i) {
                     updateCutFaceButtonState(i);
                     break;
@@ -378,6 +442,17 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
             emit groupOperationAdded();
         });
 
+        QCheckBox* capsOpenStateBox = new QCheckBox();
+        Theme::initCheckbox(capsOpenStateBox);
+        capsOpenStateBox->setText(tr("Open ends"));
+        capsOpenStateBox->setToolTip(tr("Leave both tube ends open without cap faces (clean for inserted low-poly tubes)"));
+        capsOpenStateBox->setChecked(m_part->capsOpen);
+
+        connect(capsOpenStateBox, checkboxStateChangedSignal, this, [=]() {
+            emit setPartCapsOpenState(m_partId, capsOpenStateBox->isChecked());
+            emit groupOperationAdded();
+        });
+
         QHBoxLayout* optionsLayout = new QHBoxLayout;
         optionsLayout->addStretch();
         optionsLayout->addWidget(roundEndStateBox);
@@ -388,9 +463,15 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
         hardSurfaceLayout->addStretch();
         hardSurfaceLayout->addWidget(hardStateBox);
         hardSurfaceLayout->addWidget(interpolatedStateBox);
+        hardSurfaceLayout->addWidget(capsOpenStateBox);
 
         QVBoxLayout* cutFaceLayout = new QVBoxLayout;
         cutFaceLayout->addLayout(cutFaceIconLayout);
+        if (nullptr != m_customCutFaceListWidget) {
+            QLabel* customLabel = new QLabel(tr("Custom Cut Faces"));
+            cutFaceLayout->addWidget(customLabel);
+            cutFaceLayout->addWidget(m_customCutFaceListWidget);
+        }
         cutFaceLayout->addLayout(rotationLayout);
         cutFaceLayout->addLayout(optionsLayout);
         cutFaceLayout->addLayout(hardSurfaceLayout);
@@ -1309,6 +1390,8 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
     connect(this, &ComponentPropertyWidget::setPartHairSettings, m_document, &Document::setPartHairSettings);
     connect(this, &ComponentPropertyWidget::setPartTextureDetail, m_document, &Document::setPartTextureDetail);
     connect(this, &ComponentPropertyWidget::setPartInterpolatedState, m_document, &Document::setPartInterpolatedState);
+    connect(this, &ComponentPropertyWidget::setPartCapsOpenState, m_document, &Document::setPartCapsOpenState);
+    connect(this, &ComponentPropertyWidget::setPartCutFacePreserveCenterState, m_document, &Document::setPartCutFacePreserveCenterState);
     connect(this, &ComponentPropertyWidget::setPartRoundState, m_document, &Document::setPartRoundState);
     connect(this, &ComponentPropertyWidget::setComponentColorImage, m_document, &Document::setComponentColorImage);
     connect(this, &ComponentPropertyWidget::setComponentSideCloseState, m_document, &Document::setComponentSideCloseState);
@@ -1335,7 +1418,7 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
 
 void ComponentPropertyWidget::updateCutFaceButtonState(size_t index)
 {
-    for (size_t i = 0; i < m_cutFaceList.size(); ++i) {
+    for (size_t i = 0; i < m_cutFaceButtons.size(); ++i) {
         auto button = m_cutFaceButtons[i];
         if (i == index) {
             button->setFlat(true);

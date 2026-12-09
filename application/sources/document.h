@@ -116,6 +116,8 @@ public:
         float deformWidth;
         bool deformUnified;
         bool interpolated; // false: no extra rings along long edges (rigid parts, fewer triangles)
+        bool capsOpen = false;
+        bool cutFacePreserveCenter = false;
         bool hard; // hard-surface: joins other parts with a crisp boolean edge, no smooth bridging
         bool rounded;
         bool chamfered;
@@ -224,6 +226,9 @@ public:
 signals:
     void nodeCutRotationChanged(dust3d::Uuid nodeId);
     void nodeCutFaceChanged(dust3d::Uuid nodeId);
+    void nodeDeformWidthChanged(dust3d::Uuid nodeId);
+    void nodeDeformThicknessChanged(dust3d::Uuid nodeId);
+    void cutFaceEditModeChanged(bool enabled, dust3d::Uuid partId);
     void partPreviewChanged(dust3d::Uuid partId);
     void resultMeshChanged();
     void resultComponentPreviewMeshesChanged();
@@ -449,6 +454,8 @@ public:
     {
         return m_rigObject && !m_rigObject->vertices.empty() && !m_rigObject->vertexBone1.empty();
     }
+    bool isCutFaceEditMode() const { return m_cutFaceEditMode; }
+    dust3d::Uuid editingCutFacePartId() const { return m_editingCutFacePartId; }
     const Node* findNode(dust3d::Uuid nodeId) const;
     const Edge* findEdge(dust3d::Uuid edgeId) const;
     const Part* findPart(dust3d::Uuid partId) const;
@@ -478,6 +485,10 @@ public slots:
     void setNodeCutFace(dust3d::Uuid nodeId, dust3d::CutFace cutFace);
     void setNodeCutFaceLinkedId(dust3d::Uuid nodeId, dust3d::Uuid linkedId);
     void clearNodeCutFaceSettings(dust3d::Uuid nodeId);
+    void setNodeDeformWidth(dust3d::Uuid nodeId, float width);
+    void setNodeDeformThickness(dust3d::Uuid nodeId, float thickness);
+    void setCutFaceEditMode(bool enabled, dust3d::Uuid partId = dust3d::Uuid());
+    dust3d::Uuid createNewCutFacePart(const QString& name = QString());
     void setEditMode(EditMode mode);
     void setNodeAddProfile(Profile profile);
     void uiReady();
@@ -499,6 +510,8 @@ public slots:
     void setPartChamferState(dust3d::Uuid partId, bool chamfered);
     void setPartHardState(dust3d::Uuid partId, bool hard);
     void setPartInterpolatedState(dust3d::Uuid partId, bool interpolated);
+    void setPartCapsOpenState(dust3d::Uuid partId, bool capsOpen);
+    void setPartCutFacePreserveCenterState(dust3d::Uuid partId, bool preserveCenter);
     void setPartTarget(dust3d::Uuid partId, dust3d::PartTarget target);
     void setPartMetalness(dust3d::Uuid partId, float metalness);
     void setPartRoughness(dust3d::Uuid partId, float roughness);
@@ -652,6 +665,8 @@ private:
     bool loadRigFromXml(const QString& filePath);
     std::map<dust3d::Uuid, Animation> m_animations;
     dust3d::Uuid m_currentAnimationId;
+    bool m_cutFaceEditMode = false;
+    dust3d::Uuid m_editingCutFacePartId;
 
 private:
     static unsigned long m_maxSnapshot;

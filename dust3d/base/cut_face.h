@@ -42,9 +42,9 @@ enum class CutFace {
 CutFace CutFaceFromString(const char* faceString);
 std::string CutFaceToString(CutFace cutFace);
 std::vector<Vector2> CutFaceToPoints(CutFace cutFace);
-void normalizeCutFacePoints(std::vector<Vector2>* points);
+void normalizeCutFacePoints(std::vector<Vector2>* points, bool preserveCenter = false);
 void cutFacePointsFromNodes(std::vector<Vector2>& points, const std::vector<std::tuple<float, float, float, std::string>>& nodes, bool isRing = false,
-    std::vector<std::string>* pointsIds = nullptr);
+    std::vector<std::string>* pointsIds = nullptr, bool preserveCenter = false);
 
 }
 

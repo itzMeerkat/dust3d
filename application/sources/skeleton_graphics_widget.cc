@@ -41,9 +41,11 @@ SkeletonGraphicsWidget::SkeletonGraphicsWidget(const Document* document)
     canvasPen.setCosmetic(true);
     m_canvasItem->setPen(canvasPen);
     m_canvasItem->setAcceptedMouseButtons(Qt::NoButton);
+    m_canvasItem->setZValue(-10.0);
     scene()->addItem(m_canvasItem);
 
     m_backgroundItem = new QGraphicsPixmapItem();
+    m_backgroundItem->setZValue(-5.0);
     enableBackgroundBlur();
     scene()->addItem(m_backgroundItem);
 
@@ -69,6 +71,31 @@ SkeletonGraphicsWidget::SkeletonGraphicsWidget(const Document* document)
     m_sideOriginItem = new SkeletonGraphicsOriginItem(Document::Profile::Side);
     m_sideOriginItem->hide();
     scene()->addItem(m_sideOriginItem);
+
+    m_cutFaceHorizontalAxisItem = new QGraphicsLineItem();
+    m_cutFaceHorizontalAxisItem->setAcceptedMouseButtons(Qt::NoButton);
+    m_cutFaceHorizontalAxisItem->setZValue(-1.0);
+    m_cutFaceHorizontalAxisItem->hide();
+    scene()->addItem(m_cutFaceHorizontalAxisItem);
+
+    m_cutFaceSymmetryAxisItem = new QGraphicsLineItem();
+    m_cutFaceSymmetryAxisItem->setAcceptedMouseButtons(Qt::NoButton);
+    m_cutFaceSymmetryAxisItem->setZValue(-1.0);
+    m_cutFaceSymmetryAxisItem->hide();
+    scene()->addItem(m_cutFaceSymmetryAxisItem);
+
+    m_modelSymmetryAxisItem = new QGraphicsLineItem();
+    m_modelSymmetryAxisItem->setAcceptedMouseButtons(Qt::NoButton);
+    m_modelSymmetryAxisItem->setZValue(-1.0);
+    m_modelSymmetryAxisItem->hide();
+    scene()->addItem(m_modelSymmetryAxisItem);
+
+    m_cutFaceEmptyHintItem = new QGraphicsSimpleTextItem(tr("No Cut Face yet.\nClick '+' in the Cut Faces panel to create one."));
+    m_cutFaceEmptyHintItem->setBrush(QBrush(QColor(170, 170, 170)));
+    m_cutFaceEmptyHintItem->setAcceptedMouseButtons(Qt::NoButton);
+    m_cutFaceEmptyHintItem->setZValue(1.0);
+    m_cutFaceEmptyHintItem->hide();
+    scene()->addItem(m_cutFaceEmptyHintItem);
 
     scene()->setSceneRect(rect());
 
@@ -230,6 +257,20 @@ void SkeletonGraphicsWidget::showContextMenu(const QPoint& pos)
         emit setEditMode(Document::EditMode::Add);
     });
     m_contextMenu->addAction(addAction);
+
+    if (hasNodeSelection()) {
+        QPoint globalPos = mapToGlobal(pos);
+        QAction* nodePropertyAction = new QAction(tr("Node Properties..."), m_contextMenu.get());
+        connect(nodePropertyAction, &QAction::triggered, this, [this, globalPos]() {
+            std::set<dust3d::Uuid> nodeIdSet;
+            readSkeletonNodeAndEdgeIdSetFromRangeSelection(&nodeIdSet);
+            if (nodeIdSet.empty())
+                return;
+            std::vector<dust3d::Uuid> nodeIds(nodeIdSet.begin(), nodeIdSet.end());
+            emit showNodePropertyRequested(nodeIds, globalPos);
+        });
+        m_contextMenu->addAction(nodePropertyAction);
+    }
 
     QAction* undoAction = new QAction(tr("Undo"), m_contextMenu.get());
     if (m_document->undoable()) {
@@ -750,12 +791,13 @@ void SkeletonGraphicsWidget::turnaroundChanged()
 void SkeletonGraphicsWidget::setCanvasAreaVisible(bool visible)
 {
     if (nullptr != m_canvasItem)
-        m_canvasItem->setVisible(visible);
+        m_canvasItem->setVisible(visible && !isCutFaceEmptyState());
     // (nor the plain sheet that stands in for a turnaround when there is none)
     if (nullptr != m_backgroundItem)
-        m_backgroundItem->setVisible(visible);
+        m_backgroundItem->setVisible(visible && !m_document->isCutFaceEditMode());
     // (the start screen's card is drawn in the dark background colour: it lies on the same)
     setBackgroundBrush(QBrush(visible ? QWidget::palette().color(QWidget::backgroundRole()) : Theme::darkBackground, Qt::SolidPattern));
+    updateCutFaceGuides();
 }
 
 void SkeletonGraphicsWidget::scheduleFitContentInView()
@@ -775,11 +817,45 @@ void SkeletonGraphicsWidget::fitContentInView()
     // A node keeps its coordinates; the view is drawn back until it shows them all.
     if (m_canvasSize.isEmpty())
         return;
+    if (m_document->isCutFaceEditMode()) {
+        QRectF canvas(QPointF(0.0, 0.0), QSizeF(m_canvasSize.height(), m_canvasSize.height()));
+        if (isCutFaceEmptyState()) {
+            double margin = 0.04 * m_canvasSize.height();
+            QRectF content = canvas.adjusted(-margin, -margin, margin, margin);
+            fitInView(content, Qt::KeepAspectRatio);
+            return;
+        }
+        QRectF content = canvas;
+        dust3d::Uuid activePartId = m_document->editingCutFacePartId();
+        bool mirrored = isActiveCutFaceMirrored();
+        float axisX = cutFaceSymmetryAxisX();
+        for (const auto& it : nodeItemMap) {
+            const Document::Node* node = m_document->findNode(it.first);
+            if (nullptr == node || node->partId != activePartId)
+                continue;
+            float radius = sceneRadiusFromUnified(node->radius);
+            float x = node->getX(m_rotated);
+            float y = node->getY(m_rotated);
+            QPointF centre = scenePosFromUnified(QPointF(x, y));
+            content = content.united(QRectF(centre.x() - radius, centre.y() - radius, radius * 2.0, radius * 2.0));
+            if (mirrored) {
+                QPointF mirrorCentre = scenePosFromUnified(QPointF(2.0f * axisX - x, y));
+                content = content.united(QRectF(mirrorCentre.x() - radius, mirrorCentre.y() - radius, radius * 2.0, radius * 2.0));
+            }
+        }
+        double margin = 0.04 * m_canvasSize.height();
+        content.adjust(-margin, -margin, margin, margin);
+        fitInView(content, Qt::KeepAspectRatio);
+        return;
+    }
     QRectF canvas(QPointF(0.0, 0.0), m_canvasSize);
     QRectF content = canvas;
     for (const auto& it : nodeItemMap) {
         const Document::Node* node = m_document->findNode(it.first);
         if (nullptr == node)
+            continue;
+        const Document::Part* part = m_document->findPart(node->partId);
+        if (!isPartVisibleInCurrentMode(part))
             continue;
         float radius = sceneRadiusFromUnified(node->radius);
         QPointF profiles[2] = {
@@ -788,6 +864,13 @@ void SkeletonGraphicsWidget::fitContentInView()
         };
         for (const auto& centre : profiles)
             content = content.united(QRectF(centre.x() - radius, centre.y() - radius, radius * 2.0, radius * 2.0));
+        if (part->xMirrored && dust3d::PartTarget::CutFace != part->target) {
+            float axisX = modelSymmetryAxisX();
+            QPointF mirrorCentre = m_rotated
+                ? scenePosFromUnified(QPointF(node->getX(true), 2.0f * axisX - node->getY(true)))
+                : scenePosFromUnified(QPointF(2.0f * axisX - node->getX(false), node->getY(false)));
+            content = content.united(QRectF(mirrorCentre.x() - radius, mirrorCentre.y() - radius, radius * 2.0, radius * 2.0));
+        }
     }
     if (content == canvas) {
         setTransform(QTransform());
@@ -836,11 +919,18 @@ void SkeletonGraphicsWidget::turnaroundImageReady()
         // the whole pane, and the scene has room all round the document for what lies outside it.
         m_canvasSize = m_backgroundImage->size();
         setFixedSize(parentWidget()->size());
-        m_canvasItem->setRect(QRectF(QPointF(0.0, 0.0), m_canvasSize));
+        if (m_document->isCutFaceEditMode())
+            m_canvasItem->setRect(QRectF(0.0, 0.0, m_canvasSize.height(), m_canvasSize.height()));
+        else
+            m_canvasItem->setRect(QRectF(QPointF(0.0, 0.0), m_canvasSize));
         scene()->setSceneRect(QRectF(-4.0 * m_canvasSize.width(), -4.0 * m_canvasSize.height(),
             9.0 * m_canvasSize.width(), 9.0 * m_canvasSize.height()));
         m_backgroundItem->setPixmap(QPixmap::fromImage(*m_backgroundImage));
+        m_backgroundItem->setVisible(!m_document->isCutFaceEditMode() && m_canvasItem->isVisible());
         updateItems();
+        updateCutFaceGuides();
+        updateCutFaceMirrorPreview();
+        updateModelMirrorPreview();
         fitContentInView();
     } else {
         qDebug() << "Fit turnaround failed";
@@ -1011,14 +1101,14 @@ bool SkeletonGraphicsWidget::mouseMove(QMouseEvent* event)
             QGraphicsItem* item = *it;
             if (item->data(0) == "node") {
                 SkeletonGraphicsNodeItem* nodeItem = (SkeletonGraphicsNodeItem*)item;
-                if (nodeItem->deactivated())
+                if (!nodeItem->isVisible() || nodeItem->deactivated())
                     continue;
                 QPointF origin = nodeItem->origin();
                 float distance2 = pow(origin.x() - scenePos.x(), 2) + pow(origin.y() - scenePos.y(), 2);
                 itemDistance2MapWithMouse.push_back(std::make_pair(item, distance2));
             } else if (item->data(0) == "edge") {
                 SkeletonGraphicsEdgeItem* edgeItem = (SkeletonGraphicsEdgeItem*)item;
-                if (edgeItem->deactivated())
+                if (!edgeItem->isVisible() || edgeItem->deactivated())
                     continue;
                 if (edgeItem->firstItem() && edgeItem->secondItem()) {
                     QPointF firstOrigin = edgeItem->firstItem()->origin();
@@ -1085,7 +1175,29 @@ bool SkeletonGraphicsWidget::mouseMove(QMouseEvent* event)
     }
 
     if (Document::EditMode::Add == m_document->editMode) {
+        if (isCutFaceEmptyState()) {
+            m_cursorNodeItem->hide();
+            m_cursorEdgeItem->hide();
+            return true;
+        }
         QPointF mouseScenePos = mouseEventScenePos(event);
+        bool shouldSnapX = false;
+        float snapAxisX = 0.5f;
+        if (isActiveCutFaceMirrored()) {
+            shouldSnapX = true;
+            snapAxisX = cutFaceSymmetryAxisX();
+        } else if (!m_document->isCutFaceEditMode() && !m_rotated && m_canvasSize.height() > 0
+            && mouseScenePos.x() <= m_canvasSize.height()
+            && (nullptr == m_addFromNodeItem || Document::Profile::Main == m_addFromNodeItem->profile())) {
+            shouldSnapX = true;
+            snapAxisX = modelSymmetryAxisX();
+        }
+        if (shouldSnapX) {
+            float axisSceneX = scenePosFromUnified(QPointF(snapAxisX, 0.5f)).x();
+            float snapSceneThreshold = sceneRadiusFromUnified(0.015f);
+            if (std::fabs(mouseScenePos.x() - axisSceneX) <= snapSceneThreshold)
+                mouseScenePos.setX(axisSceneX);
+        }
         m_cursorNodeItem->setOrigin(mouseScenePos);
         if (m_addFromNodeItem) {
             m_cursorEdgeItem->setEndpoints(m_addFromNodeItem, m_cursorNodeItem);
@@ -1143,6 +1255,32 @@ bool SkeletonGraphicsWidget::mouseMove(QMouseEvent* event)
                     if (!ikMoved)
                         rotateSelected(byX);
                 } else {
+                    std::set<SkeletonGraphicsNodeItem*> nodeItems;
+                    readMergedSkeletonNodeSetFromRangeSelection(&nodeItems);
+                    if (1 == nodeItems.size()) {
+                        SkeletonGraphicsNodeItem* nodeItem = *nodeItems.begin();
+                        const Document::Node* node = m_document->findNode(nodeItem->id());
+                        if (nullptr != node && Document::Profile::Main == nodeItem->profile()) {
+                            bool shouldSnap = false;
+                            float axisX = 0.5f;
+                            if (isActiveCutFaceMirrored() && node->partId == m_document->editingCutFacePartId()) {
+                                shouldSnap = true;
+                                axisX = cutFaceSymmetryAxisX();
+                            } else if (!m_document->isCutFaceEditMode() && !m_rotated) {
+                                shouldSnap = true;
+                                axisX = modelSymmetryAxisX();
+                            }
+                            if (shouldSnap) {
+                                float mouseUnifiedX = scenePosToUnified(mouseScenePos).x();
+                                constexpr float kSymmetrySnapThreshold = 0.015f;
+                                if (std::fabs(mouseUnifiedX - axisX) <= kSymmetrySnapThreshold) {
+                                    byX = sceneRadiusFromUnified(axisX - node->getX(m_rotated));
+                                } else if (std::fabs(node->getX(m_rotated) - axisX) < 1e-4f) {
+                                    byX = sceneRadiusFromUnified(mouseUnifiedX - node->getX(m_rotated));
+                                }
+                            }
+                        }
+                    }
                     moveSelected(byX, byY);
                 }
                 m_lastScenePos = mouseScenePos;
@@ -1736,6 +1874,11 @@ bool SkeletonGraphicsWidget::mousePress(QMouseEvent* event)
 {
     if (event->button() == Qt::LeftButton) {
         if (Document::EditMode::Add == m_document->editMode) {
+            if (isCutFaceEmptyState()) {
+                m_cursorNodeItem->hide();
+                m_cursorEdgeItem->hide();
+                return true;
+            }
             if (m_cursorNodeItem->isVisible()) {
                 if (m_addFromNodeItem) {
                     if (m_hoveredNodeItem && m_addFromNodeItem && m_hoveredNodeItem != m_addFromNodeItem && m_hoveredNodeItem->profile() == m_addFromNodeItem->profile() && !m_document->findEdgeByNodes(m_addFromNodeItem->id(), m_hoveredNodeItem->id()) && m_document->isNodeEditable(m_hoveredNodeItem->id())) {
@@ -1749,7 +1892,10 @@ bool SkeletonGraphicsWidget::mousePress(QMouseEvent* event)
                 }
                 QPointF mainProfile = m_cursorNodeItem->origin();
                 QPointF sideProfile = mainProfile;
-                if (m_addFromNodeItem) {
+                if (m_document->isCutFaceEditMode()) {
+                    float zVal = m_document->originSettled() ? m_document->getOriginZ(m_rotated) : 1.5f;
+                    sideProfile.setX(scenePosFromUnified(QPointF(zVal, 0.5f)).x());
+                } else if (m_addFromNodeItem) {
                     auto itemIt = nodeItemMap.find(m_addFromNodeItem->id());
                     if (Document::Profile::Main == m_addFromNodeItem->profile())
                         sideProfile.setX(itemIt->second.second->origin().x());
@@ -1770,6 +1916,23 @@ bool SkeletonGraphicsWidget::mousePress(QMouseEvent* event)
                             sideProfile.setX(mainProfile.x() + m_canvasSize.width() / 4);
                         }
                     }
+                }
+                bool shouldSnapX = false;
+                float snapAxisX = 0.5f;
+                if (isActiveCutFaceMirrored()) {
+                    shouldSnapX = true;
+                    snapAxisX = cutFaceSymmetryAxisX();
+                } else if (!m_document->isCutFaceEditMode() && !m_rotated && m_canvasSize.height() > 0
+                    && mainProfile.x() <= m_canvasSize.height()
+                    && (nullptr == m_addFromNodeItem || Document::Profile::Main == m_addFromNodeItem->profile())) {
+                    shouldSnapX = true;
+                    snapAxisX = modelSymmetryAxisX();
+                }
+                if (shouldSnapX) {
+                    float axisSceneX = scenePosFromUnified(QPointF(snapAxisX, 0.5f)).x();
+                    float snapSceneThreshold = sceneRadiusFromUnified(0.015f);
+                    if (std::fabs(mainProfile.x() - axisSceneX) <= snapSceneThreshold)
+                        mainProfile.setX(axisSceneX);
                 }
                 QPointF unifiedMainPos = scenePosToUnified(mainProfile);
                 QPointF unifiedSidePos = scenePosToUnified(sideProfile);
@@ -2387,15 +2550,21 @@ bool SkeletonGraphicsWidget::keyRelease(QKeyEvent* event)
 
 void SkeletonGraphicsWidget::originChanged()
 {
-    if (!m_document->originSettled()) {
+    if (m_document->isCutFaceEditMode() || !m_document->originSettled()) {
         m_mainOriginItem->hide();
         m_sideOriginItem->hide();
+        updateCutFaceGuides();
+        updateCutFaceMirrorPreview();
+        updateModelMirrorPreview();
         return;
     }
     m_mainOriginItem->setOrigin(scenePosFromUnified(QPointF(m_document->getOriginX(m_rotated), m_document->getOriginY(m_rotated))));
     m_sideOriginItem->setOrigin(scenePosFromUnified(QPointF(m_document->getOriginZ(m_rotated), m_document->getOriginY(m_rotated))));
     m_mainOriginItem->show();
     m_sideOriginItem->show();
+    updateCutFaceGuides();
+    updateCutFaceMirrorPreview();
+    updateModelMirrorPreview();
 }
 
 void SkeletonGraphicsWidget::nodeAdded(dust3d::Uuid nodeId)
@@ -2428,9 +2597,21 @@ void SkeletonGraphicsWidget::nodeAdded(dust3d::Uuid nodeId)
     sideProfileItem->setRadius(sceneRadiusFromUnified(node->radius));
     mainProfileItem->setId(nodeId);
     sideProfileItem->setId(nodeId);
+    mainProfileItem->setCutRotation(node->cutRotation);
+    sideProfileItem->setCutRotation(node->cutRotation);
+    const Document::Part* part = m_document->findPart(node->partId);
+    bool mainVisible = isPartVisibleInCurrentMode(part);
+    bool sideVisible = mainVisible && !m_document->isCutFaceEditMode();
+    mainProfileItem->setVisible(mainVisible);
+    sideProfileItem->setVisible(sideVisible);
     scene()->addItem(mainProfileItem);
     scene()->addItem(sideProfileItem);
     nodeItemMap[nodeId] = std::make_pair(mainProfileItem, sideProfileItem);
+
+    if (m_document->isCutFaceEditMode() && node->partId == m_document->editingCutFacePartId())
+        updateCutFaceMirrorPreview();
+    else if (!m_document->isCutFaceEditMode() && nullptr != part && part->xMirrored)
+        updateModelMirrorPreview();
 
     if (nullptr == m_addFromNodeItem) {
         if (m_document->nodeAddProfile == Document::Profile::Side)
@@ -2530,9 +2711,18 @@ void SkeletonGraphicsWidget::edgeAdded(dust3d::Uuid edgeId)
     sideProfileEdgeItem->setId(edgeId);
     mainProfileEdgeItem->setEndpoints(fromIt->second.first, toIt->second.first);
     sideProfileEdgeItem->setEndpoints(fromIt->second.second, toIt->second.second);
+    const Document::Part* part = m_document->findPart(edge->partId);
+    bool mainVisible = isPartVisibleInCurrentMode(part);
+    bool sideVisible = mainVisible && !m_document->isCutFaceEditMode();
+    mainProfileEdgeItem->setVisible(mainVisible);
+    sideProfileEdgeItem->setVisible(sideVisible);
     scene()->addItem(mainProfileEdgeItem);
     scene()->addItem(sideProfileEdgeItem);
     edgeItemMap[edgeId] = std::make_pair(mainProfileEdgeItem, sideProfileEdgeItem);
+    if (m_document->isCutFaceEditMode() && edge->partId == m_document->editingCutFacePartId())
+        updateCutFaceMirrorPreview();
+    else if (!m_document->isCutFaceEditMode() && nullptr != part && part->xMirrored)
+        updateModelMirrorPreview();
 }
 
 void SkeletonGraphicsWidget::removeItem(QGraphicsItem* item)
@@ -2563,6 +2753,10 @@ void SkeletonGraphicsWidget::nodeRemoved(dust3d::Uuid nodeId)
     delete nodeItemIt->second.first;
     delete nodeItemIt->second.second;
     nodeItemMap.erase(nodeItemIt);
+    if (m_document->isCutFaceEditMode())
+        updateCutFaceMirrorPreview();
+    else
+        updateModelMirrorPreview();
 }
 
 void SkeletonGraphicsWidget::edgeRemoved(dust3d::Uuid edgeId)
@@ -2577,6 +2771,10 @@ void SkeletonGraphicsWidget::edgeRemoved(dust3d::Uuid edgeId)
     delete edgeItemIt->second.first;
     delete edgeItemIt->second.second;
     edgeItemMap.erase(edgeItemIt);
+    if (m_document->isCutFaceEditMode())
+        updateCutFaceMirrorPreview();
+    else
+        updateModelMirrorPreview();
 }
 
 void SkeletonGraphicsWidget::nodeRadiusChanged(dust3d::Uuid nodeId)
@@ -2594,6 +2792,13 @@ void SkeletonGraphicsWidget::nodeRadiusChanged(dust3d::Uuid nodeId)
     float sceneRadius = sceneRadiusFromUnified(node->radius);
     it->second.first->setRadius(sceneRadius);
     it->second.second->setRadius(sceneRadius);
+    if (m_document->isCutFaceEditMode() && node->partId == m_document->editingCutFacePartId()) {
+        updateCutFaceMirrorPreview();
+    } else if (!m_document->isCutFaceEditMode()) {
+        const Document::Part* part = m_document->findPart(node->partId);
+        if (nullptr != part && part->xMirrored)
+            updateModelMirrorPreview();
+    }
 }
 
 void SkeletonGraphicsWidget::nodeOriginChanged(dust3d::Uuid nodeId)
@@ -2627,30 +2832,353 @@ void SkeletonGraphicsWidget::nodeOriginChanged(dust3d::Uuid nodeId)
         edgeItemIt->second.second->setRotated(m_rotated);
         edgeItemIt->second.second->updateAppearance();
     }
+    if (m_document->isCutFaceEditMode() && node->partId == m_document->editingCutFacePartId()) {
+        updateCutFaceMirrorPreview();
+    } else if (!m_document->isCutFaceEditMode()) {
+        const Document::Part* part = m_document->findPart(node->partId);
+        if (nullptr != part && part->xMirrored)
+            updateModelMirrorPreview();
+    }
+}
+
+void SkeletonGraphicsWidget::nodeCutRotationChanged(dust3d::Uuid nodeId)
+{
+    const Document::Node* node = m_document->findNode(nodeId);
+    if (nullptr == node)
+        return;
+    auto it = nodeItemMap.find(nodeId);
+    if (it == nodeItemMap.end())
+        return;
+    it->second.first->setCutRotation(node->cutRotation);
+    it->second.second->setCutRotation(node->cutRotation);
 }
 
 void SkeletonGraphicsWidget::partVisibleStateChanged(dust3d::Uuid partId)
 {
     const Document::Part* part = m_document->findPart(partId);
+    if (nullptr == part)
+        return;
+    bool mainVisible = isPartVisibleInCurrentMode(part);
+    bool sideVisible = mainVisible && !m_document->isCutFaceEditMode();
     for (const auto& nodeId : part->nodeIds) {
         const Document::Node* node = m_document->findNode(nodeId);
+        if (nullptr == node)
+            continue;
         for (auto edgeIt = node->edgeIds.begin(); edgeIt != node->edgeIds.end(); edgeIt++) {
             auto edgeItemIt = edgeItemMap.find(*edgeIt);
             if (edgeItemIt == edgeItemMap.end()) {
                 qDebug() << "Edge item not found:" << *edgeIt;
                 continue;
             }
-            edgeItemIt->second.first->setVisible(part->isEditVisible());
-            edgeItemIt->second.second->setVisible(part->isEditVisible());
+            edgeItemIt->second.first->setVisible(mainVisible);
+            edgeItemIt->second.second->setVisible(sideVisible);
         }
         auto nodeItemIt = nodeItemMap.find(nodeId);
         if (nodeItemIt == nodeItemMap.end()) {
             qDebug() << "Node item not found:" << nodeId;
             continue;
         }
-        nodeItemIt->second.first->setVisible(part->isEditVisible());
-        nodeItemIt->second.second->setVisible(part->isEditVisible());
+        nodeItemIt->second.first->setVisible(mainVisible);
+        nodeItemIt->second.second->setVisible(sideVisible);
     }
+    if (!m_document->isCutFaceEditMode())
+        updateModelMirrorPreview();
+}
+
+bool SkeletonGraphicsWidget::isPartVisibleInCurrentMode(const Document::Part* part) const
+{
+    if (nullptr == part)
+        return false;
+    if (m_document->isCutFaceEditMode())
+        return part->id == m_document->editingCutFacePartId();
+    return dust3d::PartTarget::CutFace != part->target && part->isEditVisible();
+}
+
+bool SkeletonGraphicsWidget::isCutFaceEmptyState() const
+{
+    return m_document->isCutFaceEditMode() && m_document->editingCutFacePartId().isNull();
+}
+
+bool SkeletonGraphicsWidget::isActiveCutFaceMirrored() const
+{
+    if (!m_document->isCutFaceEditMode() || m_document->editingCutFacePartId().isNull())
+        return false;
+    const Document::Part* part = m_document->findPart(m_document->editingCutFacePartId());
+    return nullptr != part && dust3d::PartTarget::CutFace == part->target && part->xMirrored;
+}
+
+float SkeletonGraphicsWidget::cutFaceSymmetryAxisX() const
+{
+    return 0.5f;
+}
+
+float SkeletonGraphicsWidget::modelSymmetryAxisX() const
+{
+    return m_document->originSettled() ? m_document->getOriginX(false) : 0.5f;
+}
+
+void SkeletonGraphicsWidget::updateCutFaceGuides()
+{
+    if (nullptr == m_cutFaceHorizontalAxisItem || nullptr == m_cutFaceSymmetryAxisItem
+        || nullptr == m_modelSymmetryAxisItem || nullptr == m_cutFaceEmptyHintItem)
+        return;
+
+    if (isCutFaceEmptyState()) {
+        m_cutFaceHorizontalAxisItem->hide();
+        m_cutFaceSymmetryAxisItem->hide();
+        m_modelSymmetryAxisItem->hide();
+        if (m_canvasSize.height() > 0) {
+            QRectF bounds = m_cutFaceEmptyHintItem->boundingRect();
+            m_cutFaceEmptyHintItem->setPos(
+                m_canvasSize.height() * 0.5 - bounds.width() * 0.5,
+                m_canvasSize.height() * 0.5 - bounds.height() * 0.5);
+            m_cutFaceEmptyHintItem->show();
+        } else {
+            m_cutFaceEmptyHintItem->hide();
+        }
+        return;
+    }
+
+    m_cutFaceEmptyHintItem->hide();
+
+    if (m_document->isCutFaceEditMode()) {
+        m_modelSymmetryAxisItem->hide();
+        if (m_canvasSize.height() <= 0) {
+            m_cutFaceHorizontalAxisItem->hide();
+            m_cutFaceSymmetryAxisItem->hide();
+            return;
+        }
+        double h = m_canvasSize.height();
+        QPointF originScene = scenePosFromUnified(QPointF(cutFaceSymmetryAxisX(), 0.5f));
+
+        QPen horizontalPen(QColor(150, 150, 150, 110), 1.0, Qt::DashLine);
+        horizontalPen.setCosmetic(true);
+        m_cutFaceHorizontalAxisItem->setPen(horizontalPen);
+        m_cutFaceHorizontalAxisItem->setLine(0.0, originScene.y(), h, originScene.y());
+        m_cutFaceHorizontalAxisItem->show();
+
+        QPen symmetryPen = isActiveCutFaceMirrored()
+            ? QPen(QColor(80, 190, 255, 230), 2.0, Qt::DashLine)
+            : QPen(QColor(150, 150, 150, 90), 1.0, Qt::DotLine);
+        symmetryPen.setCosmetic(true);
+        m_cutFaceSymmetryAxisItem->setPen(symmetryPen);
+        m_cutFaceSymmetryAxisItem->setLine(originScene.x(), 0.0, originScene.x(), h);
+        m_cutFaceSymmetryAxisItem->show();
+        return;
+    }
+
+    m_cutFaceHorizontalAxisItem->hide();
+    m_cutFaceSymmetryAxisItem->hide();
+    if (m_canvasSize.height() > 0 && nullptr != m_canvasItem && m_canvasItem->isVisible()) {
+        double h = m_canvasSize.height();
+        QPen modelSymmetryPen(QColor(80, 190, 255, 160), 1.5, Qt::DashLine);
+        modelSymmetryPen.setCosmetic(true);
+        m_modelSymmetryAxisItem->setPen(modelSymmetryPen);
+        if (m_rotated) {
+            double axisYScene = scenePosFromUnified(QPointF(0.5f, modelSymmetryAxisX())).y();
+            m_modelSymmetryAxisItem->setLine(0.0, axisYScene, h, axisYScene);
+        } else {
+            double axisXScene = scenePosFromUnified(QPointF(modelSymmetryAxisX(), 0.5f)).x();
+            m_modelSymmetryAxisItem->setLine(axisXScene, 0.0, axisXScene, h);
+        }
+        m_modelSymmetryAxisItem->show();
+    } else {
+        m_modelSymmetryAxisItem->hide();
+    }
+}
+
+void SkeletonGraphicsWidget::updateCutFaceMirrorPreview()
+{
+    for (QGraphicsItem* item : m_cutFaceMirrorPreviewItems) {
+        scene()->removeItem(item);
+        delete item;
+    }
+    m_cutFaceMirrorPreviewItems.clear();
+
+    if (!isActiveCutFaceMirrored() || m_canvasSize.height() <= 0)
+        return;
+
+    const Document::Part* part = m_document->findPart(m_document->editingCutFacePartId());
+    if (nullptr == part)
+        return;
+
+    float axisX = cutFaceSymmetryAxisX();
+    constexpr float axisSnapEpsilon = 0.005f;
+
+    QPen mirrorPen(QColor(80, 190, 255, 190), 1.5, Qt::DashLine);
+    mirrorPen.setCosmetic(true);
+    QBrush mirrorBrush(QColor(80, 190, 255, 35));
+    QPen bridgePen(QColor(80, 190, 255, 130), 1.2, Qt::DotLine);
+    bridgePen.setCosmetic(true);
+
+    std::set<dust3d::Uuid> edgeIds;
+    for (const auto& nodeId : part->nodeIds) {
+        const Document::Node* node = m_document->findNode(nodeId);
+        if (nullptr == node)
+            continue;
+        for (const auto& edgeId : node->edgeIds)
+            edgeIds.insert(edgeId);
+
+        float x = node->getX(m_rotated);
+        float y = node->getY(m_rotated);
+        float mirroredX = 2.0f * axisX - x;
+        QPointF mirrorCenter = scenePosFromUnified(QPointF(mirroredX, y));
+        float sceneRadius = std::max(2.0f, sceneRadiusFromUnified(node->radius));
+
+        auto* ellipse = new QGraphicsEllipseItem(mirrorCenter.x() - sceneRadius, mirrorCenter.y() - sceneRadius,
+            sceneRadius * 2.0, sceneRadius * 2.0);
+        ellipse->setPen(mirrorPen);
+        ellipse->setBrush(mirrorBrush);
+        ellipse->setAcceptedMouseButtons(Qt::NoButton);
+        ellipse->setZValue(-0.5);
+        scene()->addItem(ellipse);
+        m_cutFaceMirrorPreviewItems.push_back(ellipse);
+
+        if (node->edgeIds.size() <= 1 && std::fabs(x - axisX) > axisSnapEpsilon) {
+            QPointF origCenter = scenePosFromUnified(QPointF(x, y));
+            auto* bridgeLine = new QGraphicsLineItem(QLineF(origCenter, mirrorCenter));
+            bridgeLine->setPen(bridgePen);
+            bridgeLine->setAcceptedMouseButtons(Qt::NoButton);
+            bridgeLine->setZValue(-0.5);
+            scene()->addItem(bridgeLine);
+            m_cutFaceMirrorPreviewItems.push_back(bridgeLine);
+        }
+    }
+
+    for (const auto& edgeId : edgeIds) {
+        const Document::Edge* edge = m_document->findEdge(edgeId);
+        if (nullptr == edge || edge->nodeIds.size() != 2)
+            continue;
+        const Document::Node* n0 = m_document->findNode(edge->nodeIds[0]);
+        const Document::Node* n1 = m_document->findNode(edge->nodeIds[1]);
+        if (nullptr == n0 || nullptr == n1)
+            continue;
+        QPointF p0 = scenePosFromUnified(QPointF(2.0f * axisX - n0->getX(m_rotated), n0->getY(m_rotated)));
+        QPointF p1 = scenePosFromUnified(QPointF(2.0f * axisX - n1->getX(m_rotated), n1->getY(m_rotated)));
+        auto* edgeLine = new QGraphicsLineItem(QLineF(p0, p1));
+        edgeLine->setPen(mirrorPen);
+        edgeLine->setAcceptedMouseButtons(Qt::NoButton);
+        edgeLine->setZValue(-0.5);
+        scene()->addItem(edgeLine);
+        m_cutFaceMirrorPreviewItems.push_back(edgeLine);
+    }
+}
+
+void SkeletonGraphicsWidget::updateModelMirrorPreview()
+{
+    for (QGraphicsItem* item : m_modelMirrorPreviewItems) {
+        scene()->removeItem(item);
+        delete item;
+    }
+    m_modelMirrorPreviewItems.clear();
+
+    if (m_document->isCutFaceEditMode() || m_canvasSize.height() <= 0)
+        return;
+
+    float axisX = modelSymmetryAxisX();
+    QPen mirrorNodePen(QColor(175, 135, 255, 200), 1.5, Qt::SolidLine);
+    mirrorNodePen.setCosmetic(true);
+    QBrush mirrorNodeBrush(QColor(175, 135, 255, 45));
+    QPen mirrorEdgePen(QColor(175, 135, 255, 170), 1.5, Qt::DashLine);
+    mirrorEdgePen.setCosmetic(true);
+
+    auto mirroredMainScenePos = [this, axisX](const Document::Node* node) {
+        if (m_rotated)
+            return scenePosFromUnified(QPointF(node->getX(true), 2.0f * axisX - node->getY(true)));
+        return scenePosFromUnified(QPointF(2.0f * axisX - node->getX(false), node->getY(false)));
+    };
+
+    for (const auto& partEntry : m_document->partMap) {
+        const Document::Part& part = partEntry.second;
+        if (!part.xMirrored || dust3d::PartTarget::CutFace == part.target || !isPartVisibleInCurrentMode(&part))
+            continue;
+
+        std::set<dust3d::Uuid> edgeIds;
+        for (const auto& nodeId : part.nodeIds) {
+            const Document::Node* node = m_document->findNode(nodeId);
+            if (nullptr == node)
+                continue;
+            for (const auto& edgeId : node->edgeIds)
+                edgeIds.insert(edgeId);
+
+            QPointF mirrorCenter = mirroredMainScenePos(node);
+            float sceneRadius = std::max(2.0f, sceneRadiusFromUnified(node->radius));
+            auto* ellipse = new QGraphicsEllipseItem(mirrorCenter.x() - sceneRadius, mirrorCenter.y() - sceneRadius,
+                sceneRadius * 2.0, sceneRadius * 2.0);
+            ellipse->setPen(mirrorNodePen);
+            ellipse->setBrush(mirrorNodeBrush);
+            ellipse->setAcceptedMouseButtons(Qt::NoButton);
+            ellipse->setZValue(-0.5);
+            scene()->addItem(ellipse);
+            m_modelMirrorPreviewItems.push_back(ellipse);
+        }
+
+        for (const auto& edgeId : edgeIds) {
+            const Document::Edge* edge = m_document->findEdge(edgeId);
+            if (nullptr == edge || edge->nodeIds.size() != 2)
+                continue;
+            const Document::Node* n0 = m_document->findNode(edge->nodeIds[0]);
+            const Document::Node* n1 = m_document->findNode(edge->nodeIds[1]);
+            if (nullptr == n0 || nullptr == n1)
+                continue;
+            auto* edgeLine = new QGraphicsLineItem(QLineF(mirroredMainScenePos(n0), mirroredMainScenePos(n1)));
+            edgeLine->setPen(mirrorEdgePen);
+            edgeLine->setAcceptedMouseButtons(Qt::NoButton);
+            edgeLine->setZValue(-0.5);
+            scene()->addItem(edgeLine);
+            m_modelMirrorPreviewItems.push_back(edgeLine);
+        }
+    }
+}
+
+void SkeletonGraphicsWidget::partXmirrorStateChanged(dust3d::Uuid partId)
+{
+    if (m_document->isCutFaceEditMode() && partId == m_document->editingCutFacePartId()) {
+        updateCutFaceGuides();
+        updateCutFaceMirrorPreview();
+        fitContentInView();
+    } else if (!m_document->isCutFaceEditMode()) {
+        updateModelMirrorPreview();
+        scheduleFitContentInView();
+    }
+}
+
+void SkeletonGraphicsWidget::onCutFaceEditModeChanged(bool enabled, dust3d::Uuid partId)
+{
+    Q_UNUSED(enabled);
+    Q_UNUSED(partId);
+    if (nullptr != m_hoveredOriginItem) {
+        m_hoveredOriginItem->setHovered(false);
+        m_hoveredOriginItem = nullptr;
+    }
+    if (nullptr != m_checkedOriginItem) {
+        m_checkedOriginItem->setChecked(false);
+        m_checkedOriginItem = nullptr;
+    }
+    unselectAll();
+    m_addFromNodeItem = nullptr;
+    m_cursorNodeItem->hide();
+    m_cursorEdgeItem->hide();
+
+    for (const auto& partEntry : m_document->partMap)
+        partVisibleStateChanged(partEntry.first);
+
+    if (!m_canvasSize.isEmpty() && nullptr != m_canvasItem) {
+        if (m_document->isCutFaceEditMode())
+            m_canvasItem->setRect(QRectF(0.0, 0.0, m_canvasSize.height(), m_canvasSize.height()));
+        else
+            m_canvasItem->setRect(QRectF(QPointF(0.0, 0.0), m_canvasSize));
+    }
+    if (nullptr != m_canvasItem)
+        m_canvasItem->setVisible(!isCutFaceEmptyState());
+    if (nullptr != m_backgroundItem && nullptr != m_canvasItem)
+        m_backgroundItem->setVisible(!m_document->isCutFaceEditMode() && m_canvasItem->isVisible());
+
+    originChanged();
+    updateCutFaceGuides();
+    updateCutFaceMirrorPreview();
+    updateModelMirrorPreview();
+    fitContentInView();
 }
 
 bool SkeletonGraphicsWidget::checkSkeletonItem(QGraphicsItem* item, bool checked)
@@ -3213,6 +3741,8 @@ void SkeletonGraphicsWidget::removeAllContent()
         Q_ASSERT(item != m_cursorNodeItem);
         delete item;
     }
+    updateCutFaceMirrorPreview();
+    updateModelMirrorPreview();
 }
 
 bool SkeletonGraphicsWidget::isSingleNodeSelected()
