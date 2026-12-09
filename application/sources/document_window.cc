@@ -223,11 +223,13 @@ DocumentWindow::DocumentWindow()
     toolButtonLayout->setSpacing(0);
     toolButtonLayout->setContentsMargins(5, 10, 4, 0);
 
-    ToolbarButton* addButton = new ToolbarButton(":/resources/toolbar_add_red.svg");
-    addButton->setToolTip(tr("Add node to active viewport (A)"));
+    m_addModeButton = new ToolbarButton(":/resources/toolbar_add_red.svg");
+    m_addModeButton->setCheckable(true);
+    m_addModeButton->setToolTip(tr("Add node to active viewport (A)"));
 
-    ToolbarButton* selectButton = new ToolbarButton(":/resources/toolbar_pointer.svg");
-    selectButton->setToolTip(tr("Select node on canvas (S)"));
+    m_selectModeButton = new ToolbarButton(":/resources/toolbar_pointer.svg");
+    m_selectModeButton->setCheckable(true);
+    m_selectModeButton->setToolTip(tr("Select / move nodes (S)"));
 
     m_xLockButton = new ToolbarButton();
     m_xLockButton->setToolTip(tr("X axis locker (X)"));
@@ -260,8 +262,8 @@ DocumentWindow::DocumentWindow()
     connect(m_document, &Document::textureGenerating, this, &DocumentWindow::updateInprogressIndicator);
     connect(m_document, &Document::resultTextureChanged, this, &DocumentWindow::updateInprogressIndicator);
 
-    toolButtonLayout->addWidget(addButton);
-    toolButtonLayout->addWidget(selectButton);
+    toolButtonLayout->addWidget(m_addModeButton);
+    toolButtonLayout->addWidget(m_selectModeButton);
     toolButtonLayout->addSpacing(20);
     toolButtonLayout->addWidget(m_xLockButton);
     toolButtonLayout->addWidget(m_yLockButton);
@@ -302,7 +304,7 @@ DocumentWindow::DocumentWindow()
     m_modelRenderWidget->setEyePosition(QVector3D(0.0, 0.0, -2.8));
     m_modelRenderWidget->setMoveToPosition(QVector3D(0.0, 0.0, 0.0));
 
-    auto makeViewportFrame = [this](const QString& title, QWidget* content, SkeletonGraphicsWidget* canvasWidget) -> QFrame* {
+    auto makeViewportFrame = [this](const QString& title, QWidget* content, SkeletonGraphicsWidget* canvasWidget, bool allowMaximize) -> QFrame* {
         QFrame* frame = new QFrame;
         frame->setObjectName("viewportFrame");
         frame->setMinimumSize(140, 140);
@@ -313,11 +315,39 @@ DocumentWindow::DocumentWindow()
         header->setFocusPolicy(Qt::NoFocus);
         header->setStyleSheet("QWidget { background: #242424; border-bottom: 1px solid #323232; }");
         QHBoxLayout* headerLayout = new QHBoxLayout(header);
-        headerLayout->setContentsMargins(8, 0, 8, 0);
+        headerLayout->setContentsMargins(8, 0, 4, 0);
+        headerLayout->setSpacing(2);
         QLabel* titleLabel = new QLabel(title);
         titleLabel->setStyleSheet("QLabel { color: #cccccc; font-size: 11px; font-weight: 600; border: none; background: transparent; }");
         headerLayout->addWidget(titleLabel);
         headerLayout->addStretch();
+
+        if (nullptr != canvasWidget) {
+            QToolButton* resetBtn = new QToolButton;
+            resetBtn->setIcon(Theme::awesome()->icon(fa::crosshairs));
+            resetBtn->setIconSize(QSize(11, 11));
+            resetBtn->setFixedSize(18, 18);
+            resetBtn->setFocusPolicy(Qt::NoFocus);
+            resetBtn->setAutoRaise(true);
+            resetBtn->setToolTip(tr("Reset View (Home)"));
+            connect(resetBtn, &QToolButton::clicked, canvasWidget, &SkeletonGraphicsWidget::resetViewTransform);
+            headerLayout->addWidget(resetBtn);
+        }
+
+        if (allowMaximize) {
+            QToolButton* maxBtn = new QToolButton;
+            maxBtn->setIcon(Theme::awesome()->icon(fa::expand));
+            maxBtn->setIconSize(QSize(11, 11));
+            maxBtn->setFixedSize(18, 18);
+            maxBtn->setFocusPolicy(Qt::NoFocus);
+            maxBtn->setAutoRaise(true);
+            maxBtn->setToolTip(tr("Maximize / Restore Viewport (Tab)"));
+            connect(maxBtn, &QToolButton::clicked, this, [this, frame]() {
+                toggleMaximizeViewport(frame);
+            });
+            headerLayout->addWidget(maxBtn);
+            m_viewportMaxButtons[frame] = maxBtn;
+        }
 
         QVBoxLayout* frameLayout = new QVBoxLayout(frame);
         frameLayout->setContentsMargins(1, 1, 1, 1);
@@ -330,22 +360,22 @@ DocumentWindow::DocumentWindow()
         return frame;
     };
 
-    QFrame* frontFrame = makeViewportFrame(tr("Front (XY)"), m_frontCanvasWidget, m_frontCanvasWidget);
-    QFrame* sideFrame = makeViewportFrame(tr("Side (ZY)"), m_sideCanvasWidget, m_sideCanvasWidget);
-    QFrame* topFrame = makeViewportFrame(tr("Top (XZ)"), m_topCanvasWidget, m_topCanvasWidget);
-    QFrame* perspectiveFrame = makeViewportFrame(tr("3D View"), m_modelRenderWidget, nullptr);
-    QFrame* cutFaceFrame = makeViewportFrame(tr("Cut Face (2D)"), m_cutFaceCanvasWidget, m_cutFaceCanvasWidget);
+    m_frontFrame = makeViewportFrame(tr("Front (XY)"), m_frontCanvasWidget, m_frontCanvasWidget, true);
+    m_sideFrame = makeViewportFrame(tr("Side (ZY)"), m_sideCanvasWidget, m_sideCanvasWidget, true);
+    m_topFrame = makeViewportFrame(tr("Top (XZ)"), m_topCanvasWidget, m_topCanvasWidget, true);
+    m_perspectiveFrame = makeViewportFrame(tr("3D View"), m_modelRenderWidget, nullptr, true);
+    QFrame* cutFaceFrame = makeViewportFrame(tr("Cut Face (2D)"), m_cutFaceCanvasWidget, m_cutFaceCanvasWidget, false);
 
     m_topRowSplitter = new QSplitter(Qt::Horizontal);
     m_topRowSplitter->setChildrenCollapsible(false);
-    m_topRowSplitter->addWidget(frontFrame);
-    m_topRowSplitter->addWidget(sideFrame);
+    m_topRowSplitter->addWidget(m_frontFrame);
+    m_topRowSplitter->addWidget(m_sideFrame);
     m_topRowSplitter->setSizes({ 500, 500 });
 
     m_bottomRowSplitter = new QSplitter(Qt::Horizontal);
     m_bottomRowSplitter->setChildrenCollapsible(false);
-    m_bottomRowSplitter->addWidget(topFrame);
-    m_bottomRowSplitter->addWidget(perspectiveFrame);
+    m_bottomRowSplitter->addWidget(m_topFrame);
+    m_bottomRowSplitter->addWidget(m_perspectiveFrame);
     m_bottomRowSplitter->setSizes({ 500, 500 });
 
     connect(m_topRowSplitter, &QSplitter::splitterMoved, this, [this](int, int) {
@@ -377,59 +407,63 @@ DocumentWindow::DocumentWindow()
     for (SkeletonGraphicsWidget* canvas : m_allCanvasWidgets)
         canvas->setModelWidget(m_modelRenderWidget);
 
-    setTabPosition(Qt::RightDockWidgetArea, QTabWidget::East);
-
-    QDockWidget* partsDocker = new QDockWidget(tr("Parts"), this);
-    m_partsDocker = partsDocker;
-    partsDocker->setAllowedAreas(Qt::RightDockWidgetArea);
     m_partManageWidget = new PartManageWidget(m_document);
-    partsDocker->setWidget(m_partManageWidget);
-    addDockWidget(Qt::RightDockWidgetArea, partsDocker);
-
-    m_cutFacesDocker = new QDockWidget(tr("Cut Faces"), this);
-    m_cutFacesDocker->setAllowedAreas(Qt::RightDockWidgetArea);
     m_cutFaceManageWidget = new CutFaceManageWidget(m_document);
-    m_cutFacesDocker->setWidget(m_cutFaceManageWidget);
-    addDockWidget(Qt::RightDockWidgetArea, m_cutFacesDocker);
-
-    m_bonesDocker = new QDockWidget(tr("Bones"), this);
-    m_bonesDocker->setAllowedAreas(Qt::RightDockWidgetArea);
     m_boneManageWidget = new BoneManageWidget(m_document);
     m_boneManageWidget->setSkeletonGraphicsWidget(m_canvasGraphicsWidget);
-    m_bonesDocker->setWidget(m_boneManageWidget);
-    addDockWidget(Qt::RightDockWidgetArea, m_bonesDocker);
-
-    m_animationsDocker = new QDockWidget(tr("Animations"), this);
-    m_animationsDocker->setAllowedAreas(Qt::RightDockWidgetArea);
     m_animationManageWidget = new AnimationManageWidget(m_document);
-    m_animationsDocker->setWidget(m_animationManageWidget);
-    addDockWidget(Qt::RightDockWidgetArea, m_animationsDocker);
-
-    tabifyDockWidget(partsDocker, m_cutFacesDocker);
-    tabifyDockWidget(m_cutFacesDocker, m_bonesDocker);
-    tabifyDockWidget(m_bonesDocker, m_animationsDocker);
-
-    m_inspectorDocker = new QDockWidget(tr("Properties"), this);
-    m_inspectorDocker->setAllowedAreas(Qt::RightDockWidgetArea);
     m_inspectorWidget = new InspectorWidget(m_document);
-    m_inspectorDocker->setWidget(m_inspectorWidget);
-    addDockWidget(Qt::RightDockWidgetArea, m_inspectorDocker);
-    splitDockWidget(partsDocker, m_inspectorDocker, Qt::Vertical);
-
-    // Re-raise the overlay whenever a dock tab changes, because Qt raises the
-    // newly-active dock widget and would otherwise cover the overlay.
-    for (QTabBar* tabBar : findChildren<QTabBar*>()) {
-        connect(tabBar, &QTabBar::currentChanged, this, [=](int) {
-            if (m_turnaroundShortcutsOverlay && m_turnaroundShortcutsOverlay->isVisible())
-                m_turnaroundShortcutsOverlay->raise();
-        });
-    }
 
     // Connect bone selection changes to animation widget for bone weight visualization
     connect(m_boneManageWidget, &BoneManageWidget::boneSelectionChanged,
         m_animationManageWidget, &AnimationManageWidget::onSelectedBoneChanged);
 
-    partsDocker->raise();
+    m_sidebarTabWidget = new QTabWidget;
+    m_sidebarTabWidget->setDocumentMode(true);
+    m_sidebarTabWidget->setTabPosition(QTabWidget::North);
+    m_sidebarTabWidget->addTab(m_partManageWidget, tr("Parts"));
+    m_sidebarTabWidget->addTab(m_cutFaceManageWidget, tr("Cut Faces"));
+    m_sidebarTabWidget->addTab(m_boneManageWidget, tr("Bones"));
+    m_sidebarTabWidget->addTab(m_animationManageWidget, tr("Anim"));
+
+    QWidget* inspectorHeader = new QWidget;
+    inspectorHeader->setFixedHeight(24);
+    inspectorHeader->setFocusPolicy(Qt::NoFocus);
+    inspectorHeader->setStyleSheet("QWidget { background: #262626; border-top: 1px solid #353535; border-bottom: 1px solid #353535; }");
+    QHBoxLayout* inspectorHeaderLayout = new QHBoxLayout(inspectorHeader);
+    inspectorHeaderLayout->setContentsMargins(8, 0, 8, 0);
+    QLabel* inspectorTitle = new QLabel(tr("Properties"));
+    inspectorTitle->setStyleSheet("QLabel { color: #e0e0e0; font-size: 11px; font-weight: 600; border: none; background: transparent; }");
+    inspectorHeaderLayout->addWidget(inspectorTitle);
+    inspectorHeaderLayout->addStretch();
+
+    QWidget* inspectorPanel = new QWidget;
+    QVBoxLayout* inspectorPanelLayout = new QVBoxLayout(inspectorPanel);
+    inspectorPanelLayout->setContentsMargins(0, 0, 0, 0);
+    inspectorPanelLayout->setSpacing(0);
+    inspectorPanelLayout->addWidget(inspectorHeader);
+    inspectorPanelLayout->addWidget(m_inspectorWidget, 1);
+
+    QSplitter* sidebarVerticalSplitter = new QSplitter(Qt::Vertical);
+    sidebarVerticalSplitter->setChildrenCollapsible(false);
+    sidebarVerticalSplitter->addWidget(m_sidebarTabWidget);
+    sidebarVerticalSplitter->addWidget(inspectorPanel);
+    sidebarVerticalSplitter->setSizes({ 360, 320 });
+
+    m_unifiedSidebar = new QWidget;
+    m_unifiedSidebar->setObjectName("unifiedSidebar");
+    m_unifiedSidebar->setMinimumWidth(260);
+    m_unifiedSidebar->setStyleSheet("QWidget#unifiedSidebar { background: #232323; border-left: 1px solid #383838; }");
+    QVBoxLayout* sidebarLayout = new QVBoxLayout(m_unifiedSidebar);
+    sidebarLayout->setContentsMargins(0, 0, 0, 0);
+    sidebarLayout->setSpacing(0);
+    sidebarLayout->addWidget(sidebarVerticalSplitter);
+
+    connect(m_sidebarTabWidget, &QTabWidget::currentChanged, this, [this](int index) {
+        onCutFacesDockerVisibilityChanged(index == 1);
+        onBonesDockerVisibilityChanged(index == 2);
+        onAnimationsDockerVisibilityChanged(index == 3);
+    });
 
     // Compact Viewport Toolbar
     QWidget* viewportToolbar = new QWidget;
@@ -448,14 +482,6 @@ DocumentWindow::DocumentWindow()
         return btn;
     };
 
-    m_toolbarAddButton = createViewportToolButton(tr("Add"), true, tr("Add nodes to active viewport (A)"));
-    m_toolbarSelectButton = createViewportToolButton(tr("Select"), true, tr("Select / move nodes (S)"));
-
-    QFrame* toolbarSep1 = new QFrame;
-    toolbarSep1->setFrameShape(QFrame::VLine);
-    toolbarSep1->setFixedWidth(1);
-    toolbarSep1->setStyleSheet("QFrame { background: #3f3f3f; }");
-
     m_toolbarWireframeButton = createViewportToolButton(tr("Wire"), true, tr("Toggle 3D Wireframe (W)"));
     m_toolbarColorButton = createViewportToolButton(tr("Color"), true, tr("Toggle Color / Shading"));
 
@@ -469,11 +495,9 @@ DocumentWindow::DocumentWindow()
     QToolButton* camTopBtn = createViewportToolButton(tr("Top"), false, tr("3D View: Top"));
     QToolButton* camResetBtn = createViewportToolButton(tr("3D Reset"), false, tr("Reset 3D Camera Orbit"));
 
-    viewportToolbarLayout->addWidget(m_toolbarAddButton);
-    viewportToolbarLayout->addWidget(m_toolbarSelectButton);
-    viewportToolbarLayout->addSpacing(4);
-    viewportToolbarLayout->addWidget(toolbarSep1);
-    viewportToolbarLayout->addSpacing(4);
+    m_toolbarSidebarButton = createViewportToolButton(tr("Sidebar"), true, tr("Show / Hide Inspector & Panels"));
+    m_toolbarSidebarButton->setChecked(true);
+
     viewportToolbarLayout->addWidget(m_toolbarWireframeButton);
     viewportToolbarLayout->addWidget(m_toolbarColorButton);
     viewportToolbarLayout->addStretch();
@@ -483,13 +507,9 @@ DocumentWindow::DocumentWindow()
     viewportToolbarLayout->addWidget(camSideBtn);
     viewportToolbarLayout->addWidget(camTopBtn);
     viewportToolbarLayout->addWidget(camResetBtn);
+    viewportToolbarLayout->addSpacing(6);
+    viewportToolbarLayout->addWidget(m_toolbarSidebarButton);
 
-    connect(m_toolbarAddButton, &QToolButton::clicked, this, [this]() {
-        m_document->setEditMode(Document::EditMode::Add);
-    });
-    connect(m_toolbarSelectButton, &QToolButton::clicked, this, [this]() {
-        m_document->setEditMode(Document::EditMode::Select);
-    });
     connect(m_toolbarWireframeButton, &QToolButton::clicked, this, [this]() {
         m_modelRenderWidget->toggleWireframe();
         m_boneManageWidget->setWireframeVisible(m_modelRenderWidget->isWireframeVisible());
@@ -497,6 +517,11 @@ DocumentWindow::DocumentWindow()
     });
     connect(m_toolbarColorButton, &QToolButton::clicked, this, [this]() {
         toggleRenderColor();
+        updateViewportToolbarState();
+    });
+    connect(m_toolbarSidebarButton, &QToolButton::clicked, this, [this](bool checked) {
+        if (m_unifiedSidebar)
+            m_unifiedSidebar->setVisible(checked);
         updateViewportToolbarState();
     });
     connect(camFrontBtn, &QToolButton::clicked, this, [this]() {
@@ -529,47 +554,36 @@ DocumentWindow::DocumentWindow()
 
     m_cutFaceBannerLabel = new QLabel(tr("Editing Cut Face"));
     m_cutFaceBannerLabel->setStyleSheet("QLabel { font-weight: 600; color: #f6ede8; border: none; background: transparent; }");
-    m_cutFaceBannerMirrorCheck = new QCheckBox(tr("Mirror X"));
-    m_cutFaceBannerMirrorCheck->setFocusPolicy(Qt::NoFocus);
-    m_cutFaceBannerPreserveCenterCheck = new QCheckBox(tr("Preserve Center"));
-    m_cutFaceBannerPreserveCenterCheck->setFocusPolicy(Qt::NoFocus);
     QPushButton* cutFaceBannerBackButton = new QPushButton(tr("Back to Model"));
     cutFaceBannerBackButton->setFocusPolicy(Qt::NoFocus);
     cutFaceBannerBackButton->setStyleSheet("QPushButton { background: #3e3531; border: 1px solid #594b45; border-radius: 3px; padding: 3px 10px; } QPushButton:hover { background: #4d413b; }");
 
     bannerLayout->addWidget(m_cutFaceBannerLabel);
-    bannerLayout->addWidget(m_cutFaceBannerMirrorCheck);
-    bannerLayout->addWidget(m_cutFaceBannerPreserveCenterCheck);
     bannerLayout->addStretch();
     bannerLayout->addWidget(cutFaceBannerBackButton);
     m_cutFaceBanner->hide();
 
-    connect(m_cutFaceBannerMirrorCheck, &QCheckBox::clicked, this, [this](bool checked) {
-        dust3d::Uuid partId = m_document->editingCutFacePartId();
-        if (partId.isNull())
-            return;
-        m_document->setPartXmirrorState(partId, checked);
-        m_document->saveSnapshot();
-    });
-    connect(m_cutFaceBannerPreserveCenterCheck, &QCheckBox::clicked, this, [this](bool checked) {
-        dust3d::Uuid partId = m_document->editingCutFacePartId();
-        if (partId.isNull())
-            return;
-        m_document->setPartCutFacePreserveCenterState(partId, checked);
-        m_document->saveSnapshot();
-    });
     connect(cutFaceBannerBackButton, &QPushButton::clicked, this, [this]() {
-        m_partsDocker->show();
-        m_partsDocker->raise();
+        if (m_sidebarTabWidget)
+            m_sidebarTabWidget->setCurrentIndex(0);
         m_document->setCutFaceEditMode(false);
     });
 
-    QVBoxLayout* canvasLayout = new QVBoxLayout;
+    QWidget* centerWorkspace = new QWidget;
+    QVBoxLayout* canvasLayout = new QVBoxLayout(centerWorkspace);
     canvasLayout->setSpacing(0);
     canvasLayout->setContentsMargins(0, 0, 0, 0);
     canvasLayout->addWidget(viewportToolbar);
     canvasLayout->addWidget(m_cutFaceBanner);
     canvasLayout->addWidget(m_workspaceStack, 1);
+
+    m_mainHorizontalSplitter = new QSplitter(Qt::Horizontal);
+    m_mainHorizontalSplitter->setChildrenCollapsible(false);
+    m_mainHorizontalSplitter->addWidget(centerWorkspace);
+    m_mainHorizontalSplitter->addWidget(m_unifiedSidebar);
+    m_mainHorizontalSplitter->setStretchFactor(0, 1);
+    m_mainHorizontalSplitter->setStretchFactor(1, 0);
+    m_mainHorizontalSplitter->setSizes({ 960, 290 });
 
     // Bottom Status Bar
     m_statusSelectionLabel = new QLabel;
@@ -581,6 +595,12 @@ DocumentWindow::DocumentWindow()
     statusBar()->addPermanentWidget(m_statusMeshLabel);
 
     QWidget* leftToolPanel = new QWidget;
+    leftToolPanel->setObjectName("leftToolShelf");
+    leftToolPanel->setStyleSheet(
+        "QWidget#leftToolShelf { background: #222222; border-right: 1px solid #353535; }"
+        "QWidget#leftToolShelf QPushButton { border: none; border-radius: 3px; background: transparent; }"
+        "QWidget#leftToolShelf QPushButton:hover { background: #323232; }"
+        "QWidget#leftToolShelf QPushButton:checked { background: #3b2d26; border-left: 3px solid #fc6621; }");
     leftToolPanel->setLayout(mainLeftLayout);
     m_leftToolPanel = leftToolPanel;
 
@@ -588,8 +608,7 @@ DocumentWindow::DocumentWindow()
     mainLayout->setSpacing(0);
     mainLayout->setContentsMargins(0, 0, 0, 0);
     mainLayout->addWidget(leftToolPanel);
-    mainLayout->addLayout(canvasLayout);
-    mainLayout->addSpacing(3);
+    mainLayout->addWidget(m_mainHorizontalSplitter, 1);
 
     QWidget* centralWidget = new QWidget;
     centralWidget->setLayout(mainLayout);
@@ -861,36 +880,49 @@ DocumentWindow::DocumentWindow()
 
     m_showPartsListAction = new QAction(tr("Parts"), this);
     connect(m_showPartsListAction, &QAction::triggered, [=]() {
-        partsDocker->show();
-        partsDocker->raise();
+        if (m_unifiedSidebar)
+            m_unifiedSidebar->show();
+        if (m_sidebarTabWidget)
+            m_sidebarTabWidget->setCurrentIndex(0);
+        updateViewportToolbarState();
     });
     m_windowMenu->addAction(m_showPartsListAction);
 
     m_showPropertiesAction = new QAction(tr("Properties"), this);
     connect(m_showPropertiesAction, &QAction::triggered, [=]() {
-        m_inspectorDocker->show();
-        m_inspectorDocker->raise();
+        if (m_unifiedSidebar)
+            m_unifiedSidebar->show();
+        updateViewportToolbarState();
     });
     m_windowMenu->addAction(m_showPropertiesAction);
 
     m_showCutFacesListAction = new QAction(tr("Cut Faces"), this);
     connect(m_showCutFacesListAction, &QAction::triggered, [=]() {
-        m_cutFacesDocker->show();
-        m_cutFacesDocker->raise();
+        if (m_unifiedSidebar)
+            m_unifiedSidebar->show();
+        if (m_sidebarTabWidget)
+            m_sidebarTabWidget->setCurrentIndex(1);
+        updateViewportToolbarState();
     });
     m_windowMenu->addAction(m_showCutFacesListAction);
 
     m_showBonesListAction = new QAction(tr("Bones"), this);
     connect(m_showBonesListAction, &QAction::triggered, [=]() {
-        m_bonesDocker->show();
-        m_bonesDocker->raise();
+        if (m_unifiedSidebar)
+            m_unifiedSidebar->show();
+        if (m_sidebarTabWidget)
+            m_sidebarTabWidget->setCurrentIndex(2);
+        updateViewportToolbarState();
     });
     m_windowMenu->addAction(m_showBonesListAction);
 
     m_showAnimationsListAction = new QAction(tr("Animations"), this);
     connect(m_showAnimationsListAction, &QAction::triggered, [=]() {
-        m_animationsDocker->show();
-        m_animationsDocker->raise();
+        if (m_unifiedSidebar)
+            m_unifiedSidebar->show();
+        if (m_sidebarTabWidget)
+            m_sidebarTabWidget->setCurrentIndex(3);
+        updateViewportToolbarState();
     });
     m_windowMenu->addAction(m_showAnimationsListAction);
 
@@ -972,11 +1004,11 @@ DocumentWindow::DocumentWindow()
         this, &DocumentWindow::updateTurnaroundShortcutsOverlay);
     updateTurnaroundShortcutsOverlay();
 
-    connect(addButton, &QPushButton::clicked, [=]() {
+    connect(m_addModeButton, &QPushButton::clicked, [=]() {
         m_document->setEditMode(Document::EditMode::Add);
     });
 
-    connect(selectButton, &QPushButton::clicked, [=]() {
+    connect(m_selectModeButton, &QPushButton::clicked, [=]() {
         m_document->setEditMode(Document::EditMode::Select);
     });
 
@@ -991,14 +1023,6 @@ DocumentWindow::DocumentWindow()
     });
     connect(m_radiusLockButton, &QPushButton::clicked, [=]() {
         m_document->setRadiusLockState(!m_document->radiusLocked);
-    });
-
-    m_partListDockerVisibleSwitchConnection = connect(m_document, &Document::skeletonChanged, [=]() {
-        if (m_canvasGraphicsWidget->hasItems()) {
-            if (partsDocker->isHidden())
-                partsDocker->show();
-            disconnect(m_partListDockerVisibleSwitchConnection);
-        }
     });
 
     connect(m_partManageWidget, &PartManageWidget::componentSelectionChanged, m_inspectorWidget, &InspectorWidget::setSelectedComponents);
@@ -1098,7 +1122,12 @@ DocumentWindow::DocumentWindow()
         connect(m_partManageWidget, &PartManageWidget::selectPartOnCanvas, canvasWidget, &SkeletonGraphicsWidget::addPartToSelection);
 
         connect(canvasWidget, &SkeletonGraphicsWidget::partComponentChecked, m_partManageWidget, &PartManageWidget::selectComponentByPartId);
-        connect(canvasWidget, &SkeletonGraphicsWidget::showComponentPropertyRequested, m_partManageWidget, &PartManageWidget::showComponentPropertyForParts);
+        connect(canvasWidget, &SkeletonGraphicsWidget::showComponentPropertyRequested, this, [this](std::set<dust3d::Uuid> partIds) {
+            if (m_unifiedSidebar)
+                m_unifiedSidebar->show();
+            updateViewportToolbarState();
+            m_partManageWidget->showComponentPropertyForParts(partIds);
+        });
         connect(canvasWidget, &SkeletonGraphicsWidget::showNodePropertyRequested, this, &DocumentWindow::showNodePropertyForNodes);
 
         connect(canvasWidget, &SkeletonGraphicsWidget::viewportActivated, this, &DocumentWindow::setActiveCanvasWidget);
@@ -1114,6 +1143,7 @@ DocumentWindow::DocumentWindow()
         });
     }
 
+    connect(m_document, &Document::turnaroundChanged, this, &DocumentWindow::updateTurnaroundShortcutsOverlay);
     connect(m_document, &Document::cutFaceEditModeChanged, this, &DocumentWindow::updateTurnaroundShortcutsOverlay);
     connect(m_document, &Document::editModeChanged, this, [this]() {
         updateViewportToolbarState();
@@ -1122,10 +1152,17 @@ DocumentWindow::DocumentWindow()
     connect(m_document, &Document::nodeRadiusChanged, this, [this](dust3d::Uuid) { updateStatusBar(); });
     connect(m_document, &Document::nodeOriginChanged, this, [this](dust3d::Uuid) { updateStatusBar(); });
     connect(m_document, &Document::nodeCutRotationChanged, this, [this](dust3d::Uuid) { updateStatusBar(); });
-    connect(m_document, &Document::cutFaceEditModeChanged, this, [this](bool enabled, dust3d::Uuid) {
+    connect(m_document, &Document::cutFaceEditModeChanged, this, [this](bool enabled, dust3d::Uuid partId) {
         if (m_workspaceStack)
             m_workspaceStack->setCurrentIndex(enabled ? 1 : 0);
         setActiveCanvasWidget(enabled ? m_cutFaceCanvasWidget : m_frontCanvasWidget);
+        if (enabled && !partId.isNull()) {
+            const Document::Part* part = m_document->findPart(partId);
+            if (nullptr != part && !part->componentId.isNull()) {
+                m_inspectorWidget->setSelectedNodes({});
+                m_inspectorWidget->setSelectedComponents({ part->componentId });
+            }
+        }
         updateCutFaceBanner();
         updateStatusBar();
     });
@@ -1155,10 +1192,6 @@ DocumentWindow::DocumentWindow()
     connect(m_document, &Document::ylockStateChanged, this, &DocumentWindow::updateYlockButtonState);
     connect(m_document, &Document::zlockStateChanged, this, &DocumentWindow::updateZlockButtonState);
     connect(m_document, &Document::radiusLockStateChanged, this, &DocumentWindow::updateRadiusLockButtonState);
-
-    connect(m_cutFacesDocker, &QDockWidget::visibilityChanged, this, &DocumentWindow::onCutFacesDockerVisibilityChanged);
-    connect(m_bonesDocker, &QDockWidget::visibilityChanged, this, &DocumentWindow::onBonesDockerVisibilityChanged);
-    connect(m_animationsDocker, &QDockWidget::visibilityChanged, this, &DocumentWindow::onAnimationsDockerVisibilityChanged);
 
     initializeShortcuts();
 
@@ -1434,6 +1467,10 @@ void DocumentWindow::showKeyboardShortcuts()
         { tr("Space"), tr("Show component property") },
         // View
         { tr("W"), tr("Toggle Wireframe") },
+        { tr("Tab"), tr("Maximize / Restore Viewport") },
+        { tr("Home"), tr("Reset active 2D viewport") },
+        { tr("Middle-Drag / Alt+Drag"), tr("Pan 2D viewport") },
+        { tr("Wheel / Alt+Wheel"), tr("Zoom 2D viewport") },
         // Axis lock
         { tr("X"), tr("Lock X axis") },
         { tr("Y"), tr("Lock Y axis") },
@@ -1494,33 +1531,53 @@ DocumentWindow::~DocumentWindow()
 
 void DocumentWindow::makeDockWidgetsNonFocusable()
 {
-    // Dock panel widgets are mouse-driven UI; they must not steal keyboard focus
-    // from the canvas, otherwise window-level shortcuts (QShortcut with
-    // Qt::WindowShortcut context) are blocked by ShortcutOverride events that
-    // QAbstractItemView and similar widgets claim for themselves.
-    const auto docks = findChildren<QDockWidget*>();
-    for (auto* dock : docks) {
-        for (auto* w : dock->findChildren<QWidget*>()) {
-            if (!qobject_cast<QLineEdit*>(w)
-                && !qobject_cast<QTextEdit*>(w)
-                && !qobject_cast<QAbstractSpinBox*>(w)) {
-                w->setFocusPolicy(Qt::NoFocus);
-            }
+    if (nullptr == m_unifiedSidebar)
+        return;
+    for (auto* w : m_unifiedSidebar->findChildren<QWidget*>()) {
+        if (!qobject_cast<QLineEdit*>(w)
+            && !qobject_cast<QTextEdit*>(w)
+            && !qobject_cast<QAbstractSpinBox*>(w)) {
+            w->setFocusPolicy(Qt::NoFocus);
         }
     }
 }
 
 bool DocumentWindow::eventFilter(QObject* watched, QEvent* event)
 {
+    if (event->type() == QEvent::KeyPress && isActiveWindow() && m_workspaceStack && m_workspaceStack->currentIndex() == 0) {
+        QKeyEvent* keyEvent = static_cast<QKeyEvent*>(event);
+        if (keyEvent->key() == Qt::Key_Tab && keyEvent->modifiers() == Qt::NoModifier) {
+            QWidget* focused = QApplication::focusWidget();
+            if (!qobject_cast<QLineEdit*>(focused)
+                && !qobject_cast<QTextEdit*>(focused)
+                && !qobject_cast<QAbstractSpinBox*>(focused)) {
+                QFrame* targetFrame = nullptr;
+                QPoint globalPos = QCursor::pos();
+                for (QFrame* frame : { m_frontFrame, m_sideFrame, m_topFrame, m_perspectiveFrame }) {
+                    if (frame && frame->isVisible() && frame->rect().contains(frame->mapFromGlobal(globalPos))) {
+                        targetFrame = frame;
+                        break;
+                    }
+                }
+                if (nullptr == targetFrame)
+                    targetFrame = m_activeViewportFrame ? m_activeViewportFrame : m_frontFrame;
+                toggleMaximizeViewport(targetFrame);
+                return true;
+            }
+        }
+    }
+
     // A single application-level filter: when a mouse press lands on a
-    // Qt::NoFocus child of this window (i.e. a dock panel widget), pull
+    // Qt::NoFocus child of this window (i.e. a sidebar panel widget), pull
     // keyboard focus back to the canvas.  This handles the case where a
-    // QLineEdit in one dock already held focus — Qt::NoFocus silently keeps
+    // QLineEdit in one panel already held focus — Qt::NoFocus silently keeps
     // that focus on the line edit, so no focusChanged signal fires and the
     // line edit's ShortcutOverride would otherwise continue to block shortcuts.
     if (event->type() == QEvent::MouseButtonPress) {
         auto* w = qobject_cast<QWidget*>(watched);
-        if (w && w->focusPolicy() == Qt::NoFocus && isAncestorOf(w))
+        if (w && m_perspectiveFrame && (w == m_perspectiveFrame || m_perspectiveFrame->isAncestorOf(w)))
+            setActiveViewportFrame(m_perspectiveFrame);
+        if (w && w->focusPolicy() == Qt::NoFocus && isAncestorOf(w) && nullptr != m_canvasGraphicsWidget)
             m_canvasGraphicsWidget->setFocus();
     }
     return QMainWindow::eventFilter(watched, event);
@@ -2979,6 +3036,7 @@ void DocumentWindow::initializeShortcuts()
     bindActive(Qt::Key_B, &SkeletonGraphicsWidget::shortcutSubdivedOrNotSelectedPart);
     bindActive(Qt::Key_U, &SkeletonGraphicsWidget::shortcutRoundEndOrNotSelectedPart);
     bindActive(Qt::Key_C, &SkeletonGraphicsWidget::shortcutChamferedOrNotSelectedPart);
+    bindActive(Qt::Key_Home, &SkeletonGraphicsWidget::resetViewTransform);
 
     // Edit menu commands: QShortcut owns the key binding so shortcuts are
     // always active regardless of the QAction's enabled state (which is
@@ -3165,8 +3223,28 @@ void DocumentWindow::showNodePropertyForNodes(const std::vector<dust3d::Uuid>& n
         return;
 
     m_inspectorWidget->setSelectedNodes(nodeIds);
-    m_inspectorDocker->show();
-    m_inspectorDocker->raise();
+    if (m_unifiedSidebar)
+        m_unifiedSidebar->show();
+    updateViewportToolbarState();
+}
+
+void DocumentWindow::setActiveViewportFrame(QFrame* frame)
+{
+    if (nullptr == frame)
+        return;
+    m_activeViewportFrame = frame;
+    for (const auto& entry : m_viewportFrames) {
+        bool isActive = (entry.second == frame);
+        entry.second->setStyleSheet(isActive
+                ? "QFrame#viewportFrame { background: #1e1e1e; border: 1px solid #fc6621; }"
+                : "QFrame#viewportFrame { background: #1e1e1e; border: 1px solid #383838; }");
+    }
+    if (m_perspectiveFrame) {
+        bool isActive = (m_perspectiveFrame == frame);
+        m_perspectiveFrame->setStyleSheet(isActive
+                ? "QFrame#viewportFrame { background: #1e1e1e; border: 1px solid #fc6621; }"
+                : "QFrame#viewportFrame { background: #1e1e1e; border: 1px solid #383838; }");
+    }
 }
 
 void DocumentWindow::setActiveCanvasWidget(SkeletonGraphicsWidget* widget)
@@ -3174,15 +3252,81 @@ void DocumentWindow::setActiveCanvasWidget(SkeletonGraphicsWidget* widget)
     if (nullptr == widget)
         return;
     m_canvasGraphicsWidget = widget;
-    for (const auto& entry : m_viewportFrames) {
-        bool isActive = (entry.first == widget);
-        entry.second->setStyleSheet(isActive
-                ? "QFrame#viewportFrame { background: #1e1e1e; border: 1px solid #fc6621; }"
-                : "QFrame#viewportFrame { background: #1e1e1e; border: 1px solid #383838; }");
-    }
+    auto frameIt = m_viewportFrames.find(widget);
+    if (frameIt != m_viewportFrames.end())
+        setActiveViewportFrame(frameIt->second);
     if (m_boneManageWidget)
         m_boneManageWidget->setSkeletonGraphicsWidget(widget);
     updateStatusBar();
+}
+
+void DocumentWindow::toggleMaximizeViewport(QFrame* targetFrame)
+{
+    if (nullptr == targetFrame || nullptr == m_workspaceStack || m_workspaceStack->currentIndex() != 0)
+        return;
+    if (targetFrame != m_frontFrame && targetFrame != m_sideFrame && targetFrame != m_topFrame && targetFrame != m_perspectiveFrame)
+        return;
+
+    if (m_maximizedViewportFrame == targetFrame) {
+        if (m_frontFrame)
+            m_frontFrame->show();
+        if (m_sideFrame)
+            m_sideFrame->show();
+        if (m_topFrame)
+            m_topFrame->show();
+        if (m_perspectiveFrame)
+            m_perspectiveFrame->show();
+        if (m_topRowSplitter) {
+            m_topRowSplitter->show();
+            if (m_savedTopSplitterSizes.size() == 2)
+                m_topRowSplitter->setSizes(m_savedTopSplitterSizes);
+        }
+        if (m_bottomRowSplitter) {
+            m_bottomRowSplitter->show();
+            if (m_savedBottomSplitterSizes.size() == 2)
+                m_bottomRowSplitter->setSizes(m_savedBottomSplitterSizes);
+        }
+        if (m_quadVerticalSplitter && m_savedVerticalSplitterSizes.size() == 2)
+            m_quadVerticalSplitter->setSizes(m_savedVerticalSplitterSizes);
+        m_maximizedViewportFrame = nullptr;
+        for (const auto& entry : m_viewportMaxButtons)
+            entry.second->setIcon(Theme::awesome()->icon(fa::expand));
+        return;
+    }
+
+    if (nullptr == m_maximizedViewportFrame) {
+        if (m_topRowSplitter)
+            m_savedTopSplitterSizes = m_topRowSplitter->sizes();
+        if (m_bottomRowSplitter)
+            m_savedBottomSplitterSizes = m_bottomRowSplitter->sizes();
+        if (m_quadVerticalSplitter)
+            m_savedVerticalSplitterSizes = m_quadVerticalSplitter->sizes();
+    }
+
+    bool inTopRow = (targetFrame == m_frontFrame || targetFrame == m_sideFrame);
+    for (QFrame* frame : { m_frontFrame, m_sideFrame, m_topFrame, m_perspectiveFrame }) {
+        if (frame)
+            frame->setVisible(frame == targetFrame);
+    }
+    if (m_topRowSplitter)
+        m_topRowSplitter->setVisible(inTopRow);
+    if (m_bottomRowSplitter)
+        m_bottomRowSplitter->setVisible(!inTopRow);
+
+    m_maximizedViewportFrame = targetFrame;
+    for (const auto& entry : m_viewportMaxButtons)
+        entry.second->setIcon(Theme::awesome()->icon(entry.first == targetFrame ? fa::compress : fa::expand));
+
+    if (targetFrame == m_perspectiveFrame) {
+        setActiveViewportFrame(m_perspectiveFrame);
+    } else {
+        for (const auto& entry : m_viewportFrames) {
+            if (entry.second == targetFrame) {
+                setActiveCanvasWidget(entry.first);
+                break;
+            }
+        }
+    }
 }
 
 void DocumentWindow::syncSelectionFrom(SkeletonGraphicsWidget* source)
@@ -3205,13 +3349,13 @@ void DocumentWindow::updateViewportToolbarState()
     if (nullptr == m_document)
         return;
     bool isAdd = (Document::EditMode::Add == m_document->editMode);
-    if (m_toolbarAddButton) {
-        QSignalBlocker b(m_toolbarAddButton);
-        m_toolbarAddButton->setChecked(isAdd);
+    if (m_addModeButton) {
+        QSignalBlocker b(m_addModeButton);
+        m_addModeButton->setChecked(isAdd);
     }
-    if (m_toolbarSelectButton) {
-        QSignalBlocker b(m_toolbarSelectButton);
-        m_toolbarSelectButton->setChecked(Document::EditMode::Select == m_document->editMode);
+    if (m_selectModeButton) {
+        QSignalBlocker b(m_selectModeButton);
+        m_selectModeButton->setChecked(Document::EditMode::Select == m_document->editMode);
     }
     if (m_toolbarWireframeButton && m_modelRenderWidget) {
         QSignalBlocker b(m_toolbarWireframeButton);
@@ -3220,6 +3364,10 @@ void DocumentWindow::updateViewportToolbarState()
     if (m_toolbarColorButton) {
         QSignalBlocker b(m_toolbarColorButton);
         m_toolbarColorButton->setChecked(!m_modelRemoveColor);
+    }
+    if (m_toolbarSidebarButton && m_unifiedSidebar) {
+        QSignalBlocker b(m_toolbarSidebarButton);
+        m_toolbarSidebarButton->setChecked(m_unifiedSidebar->isVisible());
     }
 }
 
@@ -3242,14 +3390,6 @@ void DocumentWindow::updateCutFaceBanner()
         name = tr("Cut Face");
     if (m_cutFaceBannerLabel)
         m_cutFaceBannerLabel->setText(tr("Editing Cut Face: %1").arg(name));
-    if (m_cutFaceBannerMirrorCheck) {
-        QSignalBlocker b(m_cutFaceBannerMirrorCheck);
-        m_cutFaceBannerMirrorCheck->setChecked(part->xMirrored);
-    }
-    if (m_cutFaceBannerPreserveCenterCheck) {
-        QSignalBlocker b(m_cutFaceBannerPreserveCenterCheck);
-        m_cutFaceBannerPreserveCenterCheck->setChecked(part->cutFacePreserveCenter);
-    }
     m_cutFaceBanner->show();
 }
 
@@ -3292,7 +3432,7 @@ void DocumentWindow::updateStatusBar()
     } else if (!nodeIds.empty()) {
         selectionText = tr("%1 nodes selected  |  Wheel:Scale  Shift+Wheel:Rotate").arg(nodeIds.size());
     } else {
-        selectionText = tr("Click a viewport to activate  |  Drag empty space to pan  |  Drag in 3D View: Orbit  |  W:Wireframe");
+        selectionText = tr("Middle/Alt+Drag: Pan  |  Wheel/Alt+Wheel: Zoom  |  Tab: Maximize  |  Home: Reset View");
     }
 
     m_statusSelectionLabel->setText(modeText + "   |   " + selectionText);

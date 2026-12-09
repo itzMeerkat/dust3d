@@ -1,14 +1,13 @@
 #include "cut_face_manage_widget.h"
-#include "component_property_widget.h"
 #include "document.h"
 #include "theme.h"
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QListWidget>
+#include <QMenu>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
-#include <QWidgetAction>
 
 CutFaceManageWidget::CutFaceManageWidget(Document* document, QWidget* parent)
     : QWidget(parent)
@@ -27,13 +26,11 @@ CutFaceManageWidget::CutFaceManageWidget(Document* document, QWidget* parent)
 
     m_newButton = createButton(Theme::awesome()->icon(fa::plus), tr("Create blank Cut Face"));
     m_presetButton = createButton(Theme::awesome()->icon(fa::objectgroup), tr("Create Cut Face from Preset Shape"));
-    m_propertyButton = createButton(Theme::awesome()->icon(fa::sliders), tr("Configure Cut Face properties"));
     m_deleteButton = createButton(Theme::awesome()->icon(fa::trash), tr("Delete selected Cut Face"));
 
     toolsLayout->addWidget(m_newButton);
     toolsLayout->addWidget(m_presetButton);
     toolsLayout->addStretch();
-    toolsLayout->addWidget(m_propertyButton);
     toolsLayout->addWidget(m_deleteButton);
 
     QWidget* toolsWidget = new QWidget;
@@ -75,23 +72,6 @@ CutFaceManageWidget::CutFaceManageWidget(Document* document, QWidget* parent)
             });
         }
         menu.exec(QCursor::pos());
-    });
-
-    connect(m_propertyButton, &QPushButton::clicked, this, [this]() {
-        dust3d::Uuid componentId = selectedComponentId();
-        if (componentId.isNull() || nullptr == m_document)
-            return;
-        std::vector<dust3d::Uuid> componentIds = { componentId };
-        auto* propertyWidget = new ComponentPropertyWidget(m_document, componentIds);
-        m_propertyMenu.reset(new QMenu(this->parentWidget()));
-        QWidgetAction* widgetAction = new QWidgetAction(m_propertyMenu.get());
-        widgetAction->setDefaultWidget(propertyWidget);
-        m_propertyMenu->addAction(widgetAction);
-
-        int x = mapToGlobal(QPoint(0, 0)).x();
-        if (x <= 0)
-            x = QCursor::pos().x();
-        m_propertyMenu->popup(QPoint(x - propertyWidget->width(), QCursor::pos().y()));
     });
 
     connect(m_deleteButton, &QPushButton::clicked, this, [this]() {
@@ -234,7 +214,6 @@ void CutFaceManageWidget::updateToolButtons()
     const Document::Part* part = (nullptr != m_document && !partId.isNull()) ? m_document->findPart(partId) : nullptr;
     bool hasSelection = (nullptr != part);
 
-    m_propertyButton->setEnabled(hasSelection && !selectedComponentId().isNull());
     m_deleteButton->setEnabled(hasSelection && !selectedComponentId().isNull());
 }
 

@@ -21,6 +21,8 @@ public:
     void setChecked(bool checked);
     void setDeactivated(bool deactivated);
     void setCutRotation(float rotation);
+    void setBaseColor(const QColor& color);
+    QColor baseColor() const;
     QPointF rotationHandleTip() const;
     bool deactivated();
     bool checked();
@@ -38,6 +40,7 @@ private:
     bool m_deactivated = false;
     bool m_rotated = false;
     float m_cutRotation = 0.0f;
+    QColor m_baseColor;
 };
 
 #endif

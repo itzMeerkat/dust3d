@@ -10,6 +10,7 @@ Document::Part::Part(const dust3d::Uuid& withId)
     , deformWidth(1.0)
     , deformUnified(false)
     , interpolated(false)
+    , cornerBevel(false)
     , capsOpen(false)
     , cutFacePreserveCenter(false)
     , hard(false)
@@ -148,6 +149,7 @@ void Document::Part::copyAttributes(const Part& other)
     roughness = other.roughness;
     deformUnified = other.deformUnified;
     interpolated = other.interpolated;
+    cornerBevel = other.cornerBevel;
     capsOpen = other.capsOpen;
     cutFacePreserveCenter = other.cutFacePreserveCenter;
     hard = other.hard;

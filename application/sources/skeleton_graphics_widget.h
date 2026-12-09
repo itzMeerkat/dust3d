@@ -258,6 +258,7 @@ public slots:
     void shortcutShowComponentProperty();
     void clearRangeSelection();
     void switchProfileOnRangeSelection();
+    void resetViewTransform();
 private slots:
     void turnaroundImageReady();
 
@@ -290,6 +291,7 @@ private:
     bool isActiveCutFaceMirrored() const;
     float cutFaceSymmetryAxisX() const;
     float modelSymmetryAxisX() const;
+    QColor viewPlaneNodeColor() const;
     void updateCutFaceGuides();
     void updateCutFaceMirrorPreview();
     void updateModelMirrorPreview();
@@ -334,6 +336,7 @@ private:
     QGraphicsRectItem* m_canvasItem = nullptr;
     QSizeF m_canvasSize;
     bool m_fitScheduled = false;
+    bool m_userTransformed = false;
     void scheduleFitContentInView();
     void fitContentInView();
     QVector3D m_ikMoveTarget;

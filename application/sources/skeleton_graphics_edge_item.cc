@@ -57,18 +57,8 @@ void SkeletonGraphicsEdgeItem::updateAppearance()
 
     QColor color = Qt::gray;
 
-    if (!m_deactivated) {
-        switch (m_firstItem->profile()) {
-        case Document::Profile::Unknown:
-            break;
-        case Document::Profile::Main:
-            color = m_rotated ? Theme::blue : Theme::red;
-            break;
-        case Document::Profile::Side:
-            color = Theme::green;
-            break;
-        }
-    }
+    if (!m_deactivated)
+        color = m_firstItem->baseColor();
 
     QColor penColor = color;
     penColor.setAlphaF((m_checked || m_hovered) ? Theme::checkedAlpha : Theme::normalAlpha);

@@ -1183,6 +1183,7 @@ std::unique_ptr<MeshState> MeshGenerator::combinePartMesh(const std::string& par
         buildParameters.cutFace = cutTemplate;
         buildParameters.frontEndRounded = buildParameters.backEndRounded = rounded;
         buildParameters.interpolationEnabled = interpolated;
+        buildParameters.cornerBevelEnabled = String::isTrue(String::valueOrEmpty(part, "cornerBevel"));
         buildParameters.capsOpen = String::isTrue(String::valueOrEmpty(part, "capsOpen"));
         tubeMeshBuilder = std::make_unique<TubeMeshBuilder>(buildParameters, std::move(meshNodes), isCircle);
         tubeMeshBuilder->build();

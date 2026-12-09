@@ -116,6 +116,7 @@ public:
         float deformWidth;
         bool deformUnified;
         bool interpolated; // false: no extra rings along long edges (rigid parts, fewer triangles)
+        bool cornerBevel; // true: round sharp bends with circular-arc loop cuts
         bool capsOpen = false;
         bool cutFacePreserveCenter = false;
         bool hard; // hard-surface: joins other parts with a crisp boolean edge, no smooth bridging
@@ -511,6 +512,7 @@ public slots:
     void setPartChamferState(dust3d::Uuid partId, bool chamfered);
     void setPartHardState(dust3d::Uuid partId, bool hard);
     void setPartInterpolatedState(dust3d::Uuid partId, bool interpolated);
+    void setPartCornerBevelState(dust3d::Uuid partId, bool cornerBevel);
     void setPartCapsOpenState(dust3d::Uuid partId, bool capsOpen);
     void setPartCutFacePreserveCenterState(dust3d::Uuid partId, bool preserveCenter);
     void setPartTarget(dust3d::Uuid partId, dust3d::PartTarget target);

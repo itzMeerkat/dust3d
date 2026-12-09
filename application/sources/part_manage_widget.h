@@ -56,7 +56,6 @@ private:
     QPushButton* m_hideButton = nullptr;
     QPushButton* m_unlinkButton = nullptr;
     QPushButton* m_linkButton = nullptr;
-    QPushButton* m_propertyButton = nullptr;
     bool m_outlinerMode = false;
     bool m_isRebuildingOutliner = false;
     std::unique_ptr<QMenu> m_contextMenu;

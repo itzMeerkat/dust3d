@@ -2283,6 +2283,8 @@ void Document::toSnapshot(dust3d::Snapshot* snapshot, const std::set<dust3d::Uui
                 part["deformUnified"] = "true";
             if (!partIt.second.interpolated)
                 part["interpolated"] = "false";
+            if (partIt.second.cornerBevel)
+                part["cornerBevel"] = "true";
             if (partIt.second.capsOpen)
                 part["capsOpen"] = "true";
             if (partIt.second.cutFacePreserveCenter)
@@ -2553,6 +2555,9 @@ void Document::addFromSnapshot(const dust3d::Snapshot& snapshot, enum SnapshotSo
             part.interpolated = dust3d::String::isTrue(interpolatedIt->second);
         else
             part.interpolated = true;
+        const auto& cornerBevelIt = partKv.second.find("cornerBevel");
+        if (cornerBevelIt != partKv.second.end())
+            part.cornerBevel = dust3d::String::isTrue(cornerBevelIt->second);
         const auto& capsOpenIt = partKv.second.find("capsOpen");
         if (capsOpenIt != partKv.second.end())
             part.capsOpen = dust3d::String::isTrue(capsOpenIt->second);
@@ -3473,6 +3478,20 @@ void Document::setPartInterpolatedState(dust3d::Uuid partId, bool interpolated)
     if (part->second.interpolated == interpolated)
         return;
     part->second.interpolated = interpolated;
+    part->second.dirty = true;
+    emit skeletonChanged();
+}
+
+void Document::setPartCornerBevelState(dust3d::Uuid partId, bool cornerBevel)
+{
+    auto part = partMap.find(partId);
+    if (part == partMap.end()) {
+        qDebug() << "Part not found:" << partId;
+        return;
+    }
+    if (part->second.cornerBevel == cornerBevel)
+        return;
+    part->second.cornerBevel = cornerBevel;
     part->second.dirty = true;
     emit skeletonChanged();
 }

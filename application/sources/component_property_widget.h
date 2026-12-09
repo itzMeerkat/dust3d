@@ -29,6 +29,7 @@ signals:
     void setPartTextureDetail(const dust3d::Uuid& partId, float detail);
     void setPartHairSettings(const dust3d::Uuid& partId, int strands, float thickness, float tip, float hug);
     void setPartInterpolatedState(const dust3d::Uuid& partId, bool interpolated);
+    void setPartCornerBevelState(const dust3d::Uuid& partId, bool cornerBevel);
     void setPartCapsOpenState(const dust3d::Uuid& partId, bool capsOpen);
     void setPartCutFacePreserveCenterState(const dust3d::Uuid& partId, bool preserveCenter);
     void setPartRoundState(const dust3d::Uuid& partId, bool rounded);

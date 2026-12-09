@@ -21,22 +21,33 @@ void SkeletonGraphicsNodeItem::setRotated(bool rotated)
     m_rotated = rotated;
 }
 
+QColor SkeletonGraphicsNodeItem::baseColor() const
+{
+    if (m_baseColor.isValid())
+        return m_baseColor;
+    switch (m_profile) {
+    case Document::Profile::Main:
+        return m_rotated ? Theme::blue : Theme::red;
+    case Document::Profile::Side:
+        return Theme::green;
+    case Document::Profile::Unknown:
+    default:
+        return Qt::gray;
+    }
+}
+
+void SkeletonGraphicsNodeItem::setBaseColor(const QColor& color)
+{
+    m_baseColor = color;
+    updateAppearance();
+}
+
 void SkeletonGraphicsNodeItem::updateAppearance()
 {
     QColor color = Qt::gray;
 
-    if (!m_deactivated) {
-        switch (m_profile) {
-        case Document::Profile::Unknown:
-            break;
-        case Document::Profile::Main:
-            color = m_rotated ? Theme::blue : Theme::red;
-            break;
-        case Document::Profile::Side:
-            color = Theme::green;
-            break;
-        }
-    }
+    if (!m_deactivated)
+        color = baseColor();
 
     QColor penColor = color;
     penColor.setAlphaF((m_checked || m_hovered) ? Theme::checkedAlpha : Theme::normalAlpha);

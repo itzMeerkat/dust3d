@@ -442,6 +442,17 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
             emit groupOperationAdded();
         });
 
+        QCheckBox* cornerBevelStateBox = new QCheckBox();
+        Theme::initCheckbox(cornerBevelStateBox);
+        cornerBevelStateBox->setText(tr("Corner bevel"));
+        cornerBevelStateBox->setToolTip(tr("Round sharp bends with circular-arc loop cuts to reduce inner self-intersection"));
+        cornerBevelStateBox->setChecked(m_part->cornerBevel);
+
+        connect(cornerBevelStateBox, checkboxStateChangedSignal, this, [=]() {
+            emit setPartCornerBevelState(m_partId, cornerBevelStateBox->isChecked());
+            emit groupOperationAdded();
+        });
+
         QCheckBox* capsOpenStateBox = new QCheckBox();
         Theme::initCheckbox(capsOpenStateBox);
         capsOpenStateBox->setText(tr("Open ends"));
@@ -459,11 +470,14 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
         optionsLayout->addWidget(chamferStateBox);
         optionsLayout->addWidget(subdivStateBox);
 
-        QHBoxLayout* hardSurfaceLayout = new QHBoxLayout;
-        hardSurfaceLayout->addStretch();
-        hardSurfaceLayout->addWidget(hardStateBox);
-        hardSurfaceLayout->addWidget(interpolatedStateBox);
-        hardSurfaceLayout->addWidget(capsOpenStateBox);
+        QGridLayout* hardSurfaceLayout = new QGridLayout;
+        hardSurfaceLayout->setHorizontalSpacing(10);
+        hardSurfaceLayout->setVerticalSpacing(4);
+        hardSurfaceLayout->setColumnStretch(0, 1);
+        hardSurfaceLayout->addWidget(hardStateBox, 0, 1);
+        hardSurfaceLayout->addWidget(interpolatedStateBox, 0, 2);
+        hardSurfaceLayout->addWidget(cornerBevelStateBox, 1, 1);
+        hardSurfaceLayout->addWidget(capsOpenStateBox, 1, 2);
 
         QVBoxLayout* cutFaceLayout = new QVBoxLayout;
         cutFaceLayout->addLayout(cutFaceIconLayout);
@@ -1390,6 +1404,7 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
     connect(this, &ComponentPropertyWidget::setPartHairSettings, m_document, &Document::setPartHairSettings);
     connect(this, &ComponentPropertyWidget::setPartTextureDetail, m_document, &Document::setPartTextureDetail);
     connect(this, &ComponentPropertyWidget::setPartInterpolatedState, m_document, &Document::setPartInterpolatedState);
+    connect(this, &ComponentPropertyWidget::setPartCornerBevelState, m_document, &Document::setPartCornerBevelState);
     connect(this, &ComponentPropertyWidget::setPartCapsOpenState, m_document, &Document::setPartCapsOpenState);
     connect(this, &ComponentPropertyWidget::setPartCutFacePreserveCenterState, m_document, &Document::setPartCutFacePreserveCenterState);
     connect(this, &ComponentPropertyWidget::setPartRoundState, m_document, &Document::setPartRoundState);

@@ -38,6 +38,7 @@ class QCheckBox;
 class QFrame;
 class QSplitter;
 class QStackedWidget;
+class QTabWidget;
 class QToolButton;
 class QVBoxLayout;
 
@@ -134,6 +135,8 @@ public slots:
     void onCutFacesDockerVisibilityChanged(bool visible);
     void showNodePropertyForNodes(const std::vector<dust3d::Uuid>& nodeIds, const QPoint& globalPos);
     void setActiveCanvasWidget(SkeletonGraphicsWidget* widget);
+    void setActiveViewportFrame(QFrame* frame);
+    void toggleMaximizeViewport(QFrame* frame);
     void syncSelectionFrom(SkeletonGraphicsWidget* source);
     void updateViewportToolbarState();
     void updateCutFaceBanner();
@@ -233,12 +236,12 @@ private:
     QAction* m_seeAcknowlegementsAction = nullptr;
     QAction* m_seeReferenceGuideAction = nullptr;
 
+    ToolbarButton* m_addModeButton = nullptr;
+    ToolbarButton* m_selectModeButton = nullptr;
     ToolbarButton* m_xLockButton = nullptr;
     ToolbarButton* m_yLockButton = nullptr;
     ToolbarButton* m_zLockButton = nullptr;
     ToolbarButton* m_radiusLockButton = nullptr;
-
-    QMetaObject::Connection m_partListDockerVisibleSwitchConnection;
 
     MeshPreviewImagesGenerator* m_componentPreviewImagesGenerator = nullptr;
     // Batch export (no window shown): skip work that only feeds the on-screen UI.
@@ -253,27 +256,32 @@ private:
     InspectorWidget* m_inspectorWidget = nullptr;
     BoneManageWidget* m_boneManageWidget = nullptr;
     AnimationManageWidget* m_animationManageWidget = nullptr;
-    QDockWidget* m_partsDocker = nullptr;
-    QDockWidget* m_inspectorDocker = nullptr;
-    QDockWidget* m_cutFacesDocker = nullptr;
-    QDockWidget* m_bonesDocker = nullptr;
-    QDockWidget* m_animationsDocker = nullptr;
+    QSplitter* m_mainHorizontalSplitter = nullptr;
+    QWidget* m_unifiedSidebar = nullptr;
+    QTabWidget* m_sidebarTabWidget = nullptr;
 
     QStackedWidget* m_workspaceStack = nullptr;
     QSplitter* m_quadVerticalSplitter = nullptr;
     QSplitter* m_topRowSplitter = nullptr;
     QSplitter* m_bottomRowSplitter = nullptr;
-    QToolButton* m_toolbarAddButton = nullptr;
-    QToolButton* m_toolbarSelectButton = nullptr;
+    QFrame* m_frontFrame = nullptr;
+    QFrame* m_sideFrame = nullptr;
+    QFrame* m_topFrame = nullptr;
+    QFrame* m_perspectiveFrame = nullptr;
+    QFrame* m_activeViewportFrame = nullptr;
+    QFrame* m_maximizedViewportFrame = nullptr;
+    std::map<QFrame*, QToolButton*> m_viewportMaxButtons;
+    QList<int> m_savedTopSplitterSizes;
+    QList<int> m_savedBottomSplitterSizes;
+    QList<int> m_savedVerticalSplitterSizes;
     QToolButton* m_toolbarWireframeButton = nullptr;
     QToolButton* m_toolbarColorButton = nullptr;
+    QToolButton* m_toolbarSidebarButton = nullptr;
     bool m_syncingSelection = false;
     bool m_syncingSplitters = false;
 
     QWidget* m_cutFaceBanner = nullptr;
     QLabel* m_cutFaceBannerLabel = nullptr;
-    QCheckBox* m_cutFaceBannerMirrorCheck = nullptr;
-    QCheckBox* m_cutFaceBannerPreserveCenterCheck = nullptr;
 
     QLabel* m_statusSelectionLabel = nullptr;
     QLabel* m_statusMeshLabel = nullptr;

@@ -41,6 +41,7 @@ public:
         bool frontEndRounded = false;
         bool backEndRounded = false;
         bool interpolationEnabled = true;
+        bool cornerBevelEnabled = false;
         bool capsOpen = false;
     };
 
@@ -78,8 +79,11 @@ private:
         const Vector3& frameU,
         double nodeDeformWidth = 1.0,
         double nodeDeformThickness = 1.0,
-        double nodeCutRotation = 0.0);
+        double nodeCutRotation = 0.0,
+        const Vector3& bendInwardDir = Vector3(),
+        double bendMaxInwardExtent = -1.0);
     void turnSingleNodeToTube();
+    bool applyCornerBevel(size_t maxNodes);
     void applyRoundEnd();
     bool applyInterpolation(size_t maxNodes);
     void addCap(const std::vector<size_t>& section, double ringV, double centerV, bool reverseU);

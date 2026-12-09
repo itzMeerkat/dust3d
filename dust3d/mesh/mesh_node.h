@@ -43,6 +43,9 @@ struct MeshNode {
     double cutRotation = 0.0;
     // optional per-node cross-section profile; empty inherits part-level cutFace
     std::vector<Vector2> cutFace;
+    // internal corner-bevel hinge constraint (set by TubeMeshBuilder::applyCornerBevel; -1.0 = unconstrained)
+    Vector3 bendInwardDir;
+    double bendMaxInwardExtent = -1.0;
 };
 
 }

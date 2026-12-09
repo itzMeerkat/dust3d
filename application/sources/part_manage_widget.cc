@@ -45,7 +45,6 @@ PartManageWidget::PartManageWidget(Document* document, QWidget* parent)
     m_hideButton = createButton(Theme::awesome()->icon(fa::eyeslash), tr("Hide them on canvas (H)"));
     m_unlinkButton = createButton(Theme::awesome()->icon(fa::unlink), tr("Exclude them from result generation (J)"));
     m_linkButton = createButton(Theme::awesome()->icon(fa::link), tr("Include them in result generation (J)"));
-    m_propertyButton = createButton(Theme::awesome()->icon(fa::sliders), tr("Configure properties"));
 
     toolsLayout->addWidget(m_viewModeButton);
     toolsLayout->addWidget(m_levelUpButton);
@@ -56,7 +55,6 @@ PartManageWidget::PartManageWidget(Document* document, QWidget* parent)
     toolsLayout->addWidget(m_unlockButton);
     toolsLayout->addWidget(m_unlinkButton);
     toolsLayout->addWidget(m_linkButton);
-    toolsLayout->addWidget(m_propertyButton);
     toolsLayout->addStretch();
 
     QWidget* toolsWidget = new QWidget();
@@ -185,8 +183,6 @@ PartManageWidget::PartManageWidget(Document* document, QWidget* parent)
                 emit this->selectPartOnCanvas(partId);
         }
     });
-
-    connect(m_propertyButton, &QPushButton::clicked, this, &PartManageWidget::showSelectedComponentProperties);
 
     connect(m_document, &Document::partLockStateChanged, this, &PartManageWidget::updateToolButtons);
     connect(m_document, &Document::partVisibleStateChanged, this, &PartManageWidget::updateToolButtons);
@@ -392,20 +388,7 @@ void PartManageWidget::showSelectedComponentProperties()
     auto componentIds = currentSelectedComponentIds();
     if (componentIds.empty())
         return;
-
-    auto* propertyWidget = new ComponentPropertyWidget(m_document, componentIds);
-
-    m_contextMenu.reset(new QMenu(this->parentWidget()));
-    QWidgetAction* widgetAction = new QWidgetAction(m_contextMenu.get());
-    widgetAction->setDefaultWidget(propertyWidget);
-    m_contextMenu->addAction(widgetAction);
-
-    auto x = mapToGlobal(QPoint(0, 0)).x();
-    if (x <= 0)
-        x = QCursor::pos().x();
-    m_contextMenu->popup(QPoint(
-        x - propertyWidget->width(),
-        QCursor::pos().y()));
+    emit componentSelectionChanged(componentIds);
 }
 
 void PartManageWidget::showComponentPropertyForParts(std::set<dust3d::Uuid> partIds)
@@ -419,15 +402,7 @@ void PartManageWidget::showComponentPropertyForParts(std::set<dust3d::Uuid> part
     }
     if (componentIds.empty())
         return;
-
-    auto* propertyWidget = new ComponentPropertyWidget(m_document, componentIds);
-
-    m_contextMenu.reset(new QMenu(this->parentWidget()));
-    QWidgetAction* widgetAction = new QWidgetAction(m_contextMenu.get());
-    widgetAction->setDefaultWidget(propertyWidget);
-    m_contextMenu->addAction(widgetAction);
-
-    m_contextMenu->popup(QCursor::pos());
+    emit componentSelectionChanged(componentIds);
 }
 
 void PartManageWidget::selectComponentByPartId(const dust3d::Uuid& partId)
@@ -519,7 +494,6 @@ void PartManageWidget::updateToolButtons()
     m_unlockButton->setEnabled(enableUnlockButton);
     m_unlinkButton->setEnabled(enableUnlinkButton);
     m_linkButton->setEnabled(enableLinkButton);
-    m_propertyButton->setEnabled(enablePropertyButton);
 }
 
 bool PartManageWidget::hasSelectedGroupedComponent()

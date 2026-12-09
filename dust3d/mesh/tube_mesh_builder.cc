@@ -244,11 +244,164 @@ bool TubeMeshBuilder::preprocessNodes()
     }
     normalizePerNodeCutFaces();
     turnSingleNodeToTube();
+    if (m_buildParameters.cornerBevelEnabled && !applyCornerBevel(maxNodes)) {
+        dust3dDebug << "Tube corner bevel would exceed" << maxNodes << "nodes";
+        return false;
+    }
     if (!applyInterpolation(maxNodes)) {
         dust3dDebug << "Tube interpolation would exceed" << maxNodes << "nodes";
         return false;
     }
     applyRoundEnd();
+    return true;
+}
+
+bool TubeMeshBuilder::applyCornerBevel(size_t maxNodes)
+{
+    const size_t n = m_nodes.size();
+    if (n < 3)
+        return true;
+
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kMinTurnAngle = 35.0 * (kPi / 180.0);
+    constexpr double kMaxTurnAngle = 175.0 * (kPi / 180.0);
+
+    std::vector<size_t> segments(n, 0);
+    std::vector<double> setbacks(n, 0.0);
+    std::vector<double> turnAngles(n, 0.0);
+    std::vector<Vector3> inDirs(n);
+    std::vector<Vector3> outDirs(n);
+    std::vector<Vector3> bendAxes(n);
+    std::vector<double> inLens(n, 0.0);
+    std::vector<double> outLens(n, 0.0);
+
+    const size_t startIdx = m_isCircle ? 0 : 1;
+    const size_t endIdx = m_isCircle ? n : (n - 1);
+    for (size_t i = startIdx; i < endIdx; ++i) {
+        size_t prevIdx = (i + n - 1) % n;
+        size_t nextIdx = (i + 1) % n;
+        Vector3 inVec = m_nodes[i].origin - m_nodes[prevIdx].origin;
+        Vector3 outVec = m_nodes[nextIdx].origin - m_nodes[i].origin;
+        double lenIn = inVec.length();
+        double lenOut = outVec.length();
+        if (lenIn < 1e-6 || lenOut < 1e-6)
+            continue;
+
+        Vector3 tIn = inVec / lenIn;
+        Vector3 tOut = outVec / lenOut;
+        Vector3 crossAxis = Vector3::crossProduct(tIn, tOut);
+        if (crossAxis.lengthSquared() < 1e-10)
+            continue;
+
+        double dot = std::clamp(Vector3::dotProduct(tIn, tOut), -1.0, 1.0);
+        double alpha = std::acos(dot);
+        if (alpha <= kMinTurnAngle || alpha >= kMaxTurnAngle)
+            continue;
+
+        size_t seg = (alpha > 95.0 * (kPi / 180.0)) ? 3 : 2;
+        double miterTan = std::min(std::tan(alpha * 0.5), 2.5);
+        double d = std::min(m_nodes[i].radius * miterTan, 0.45 * std::min(lenIn, lenOut));
+        if (d < 1e-5)
+            continue;
+
+        segments[i] = seg;
+        setbacks[i] = d;
+        turnAngles[i] = alpha;
+        inDirs[i] = tIn;
+        outDirs[i] = tOut;
+        bendAxes[i] = crossAxis.normalized();
+        inLens[i] = lenIn;
+        outLens[i] = lenOut;
+    }
+
+    const size_t edgeCount = m_isCircle ? n : (n - 1);
+    for (size_t i = 0; i < edgeCount; ++i) {
+        size_t nextIdx = (i + 1) % n;
+        if (setbacks[i] <= 0.0 && setbacks[nextIdx] <= 0.0)
+            continue;
+        double edgeLen = (m_nodes[nextIdx].origin - m_nodes[i].origin).length();
+        double sumSetback = setbacks[i] + setbacks[nextIdx];
+        if (sumSetback > 0.9 * edgeLen && sumSetback > 1e-9) {
+            double scale = (0.9 * edgeLen) / sumSetback;
+            setbacks[i] *= scale;
+            setbacks[nextIdx] *= scale;
+        }
+    }
+
+    size_t extraNodes = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (segments[i] >= 2 && setbacks[i] >= 1e-5)
+            extraNodes += segments[i];
+        else
+            segments[i] = 0;
+    }
+    if (0 == extraNodes)
+        return true;
+    if (n + extraNodes > maxNodes)
+        return true;
+
+    auto lerpNode = [](const MeshNode& a, const MeshNode& b, double t, const Uuid& sourceId) {
+        MeshNode out;
+        out.origin = a.origin * (1.0 - t) + b.origin * t;
+        out.radius = a.radius * (1.0 - t) + b.radius * t;
+        out.sourceId = sourceId;
+        out.deformWidth = a.deformWidth * (1.0 - t) + b.deformWidth * t;
+        out.deformThickness = a.deformThickness * (1.0 - t) + b.deformThickness * t;
+        out.cutRotation = a.cutRotation * (1.0 - t) + b.cutRotation * t;
+        if (!a.cutFace.empty() && a.cutFace.size() == b.cutFace.size()) {
+            out.cutFace.resize(a.cutFace.size());
+            for (size_t p = 0; p < out.cutFace.size(); ++p)
+                out.cutFace[p] = a.cutFace[p] * (1.0 - t) + b.cutFace[p] * t;
+        }
+        return out;
+    };
+
+    std::vector<MeshNode> beveledNodes;
+    beveledNodes.reserve(n + extraNodes);
+    for (size_t i = 0; i < n; ++i) {
+        if (segments[i] < 2) {
+            beveledNodes.push_back(m_nodes[i]);
+            continue;
+        }
+        size_t prevIdx = (i + n - 1) % n;
+        size_t nextIdx = (i + 1) % n;
+        const MeshNode& corner = m_nodes[i];
+        double d = setbacks[i];
+        double alpha = turnAngles[i];
+        double tanHalf = std::tan(alpha * 0.5);
+        double arcRadius = (tanHalf > 1e-6) ? (d / tanHalf) : 0.0;
+        if (arcRadius < 1e-5) {
+            beveledNodes.push_back(corner);
+            continue;
+        }
+
+        double ratioIn = std::clamp(d / inLens[i], 0.0, 0.5);
+        double ratioOut = std::clamp(d / outLens[i], 0.0, 0.5);
+        MeshNode entryNode = lerpNode(corner, m_nodes[prevIdx], ratioIn, corner.sourceId);
+        MeshNode exitNode = lerpNode(corner, m_nodes[nextIdx], ratioOut, corner.sourceId);
+
+        const Vector3& axis = bendAxes[i];
+        Vector3 n0 = Vector3::crossProduct(axis, inDirs[i]).normalized();
+        Vector3 p0 = corner.origin - inDirs[i] * d;
+        Vector3 arcCenter = p0 + n0 * arcRadius;
+
+        size_t seg = segments[i];
+        for (size_t k = 0; k <= seg; ++k) {
+            double u = static_cast<double>(k) / static_cast<double>(seg);
+            double theta = alpha * u;
+            Vector3 nK = n0.rotated(axis, theta).normalized();
+
+            MeshNode sample = (u <= 0.5)
+                ? lerpNode(entryNode, corner, u * 2.0, corner.sourceId)
+                : lerpNode(corner, exitNode, (u - 0.5) * 2.0, corner.sourceId);
+            sample.origin = arcCenter - nK * arcRadius;
+            sample.bendInwardDir = nK;
+            sample.bendMaxInwardExtent = 0.92 * arcRadius;
+            beveledNodes.push_back(std::move(sample));
+        }
+    }
+
+    m_nodes = std::move(beveledNodes);
     return true;
 }
 
@@ -355,12 +508,13 @@ void TubeMeshBuilder::buildNodePositionAndDirections()
             }
             for (size_t i = 0; i < m_nodePositions.size(); ++i) {
                 size_t j = (i + 1) % m_nodePositions.size();
-                m_nodeForwardDirections[j] = (rawDirections[i] + rawDirections[j]).normalized();
+                Vector3 bisector = rawDirections[i] + rawDirections[j];
+                m_nodeForwardDirections[j] = (bisector.lengthSquared() > 1e-10) ? bisector.normalized() : rawDirections[i];
             }
         } else {
             for (size_t j = 1; j < m_nodePositions.size(); ++j) {
                 size_t i = j - 1;
-                rawDirections[i] = (m_nodePositions[j] - m_nodePositions[i]);
+                rawDirections[i] = (m_nodePositions[j] - m_nodes[i].origin);
                 m_nodeForwardDistances[i] = rawDirections[i].length();
                 rawDirections[i].normalize();
             }
@@ -368,7 +522,8 @@ void TubeMeshBuilder::buildNodePositionAndDirections()
             m_nodeForwardDirections.front() = rawDirections.front();
             for (size_t j = 1; j + 1 < m_nodePositions.size(); ++j) {
                 size_t i = j - 1;
-                m_nodeForwardDirections[j] = (rawDirections[i] * m_nodeForwardDistances[j] + rawDirections[j] * m_nodeForwardDistances[i]).normalized();
+                Vector3 bisector = rawDirections[i] + rawDirections[j];
+                m_nodeForwardDirections[j] = (bisector.lengthSquared() > 1e-10) ? bisector.normalized() : rawDirections[i];
             }
             m_nodeForwardDirections.back() = rawDirections.back();
         }
@@ -430,7 +585,9 @@ std::vector<Vector3> TubeMeshBuilder::buildCutFaceVertices(const Vector3& origin
     const Vector3& frameU,
     double nodeDeformWidth,
     double nodeDeformThickness,
-    double nodeCutRotation)
+    double nodeCutRotation,
+    const Vector3& bendInwardDir,
+    double bendMaxInwardExtent)
 {
     std::vector<Vector3> cutFaceVertices(cutFace.size());
     Vector3 u = frameU.rotated(-forwardDirection, m_buildParameters.baseNormalRotation + nodeCutRotation);
@@ -446,9 +603,30 @@ std::vector<Vector3> TubeMeshBuilder::buildCutFaceVertices(const Vector3& origin
             vFactor *= m_maxNodeRadius / radius;
         }
     }
+    std::vector<Vector3> offsets(cutFace.size());
     for (size_t i = 0; i < cutFace.size(); ++i) {
         const auto& t = cutFace[i];
-        cutFaceVertices[i] = origin + (uFactor * t.x() + vFactor * t.y());
+        offsets[i] = uFactor * t.x() + vFactor * t.y();
+    }
+    if (bendMaxInwardExtent > 0.0 && bendInwardDir.lengthSquared() > 1e-8) {
+        Vector3 inDir = bendInwardDir - forwardDirection * Vector3::dotProduct(bendInwardDir, forwardDirection);
+        if (inDir.lengthSquared() > 1e-8) {
+            inDir.normalize();
+            double maxProj = 0.0;
+            for (const auto& off : offsets)
+                maxProj = std::max(maxProj, Vector3::dotProduct(off, inDir));
+            if (maxProj > bendMaxInwardExtent && maxProj > 1e-8) {
+                double inwardScale = bendMaxInwardExtent / maxProj;
+                for (auto& off : offsets) {
+                    double proj = Vector3::dotProduct(off, inDir);
+                    if (proj > 0.0)
+                        off -= inDir * (proj * (1.0 - inwardScale));
+                }
+            }
+        }
+    }
+    for (size_t i = 0; i < cutFace.size(); ++i) {
+        cutFaceVertices[i] = origin + offsets[i];
     }
     return cutFaceVertices;
 }
@@ -492,7 +670,9 @@ void TubeMeshBuilder::build()
             m_nodeFrameUs[i],
             m_nodes[i].deformWidth,
             m_nodes[i].deformThickness,
-            m_nodes[i].cutRotation));
+            m_nodes[i].cutRotation,
+            m_nodes[i].bendInwardDir,
+            m_nodes[i].bendMaxInwardExtent));
     }
 
     // Build all vertex Uvs

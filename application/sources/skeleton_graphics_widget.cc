@@ -18,6 +18,10 @@
 #include <cmath>
 #include <queue>
 
+namespace {
+constexpr double kCanonicalCanvasSize = 1000.0;
+}
+
 SkeletonGraphicsWidget::SkeletonGraphicsWidget(const Document* document)
     : m_document(document)
 {
@@ -27,15 +31,19 @@ SkeletonGraphicsWidget::SkeletonGraphicsWidget(const Document* document)
     setFrameStyle(QFrame::NoFrame);
 
     setAlignment(Qt::AlignCenter);
+    setTransformationAnchor(QGraphicsView::AnchorUnderMouse);
+    setResizeAnchor(QGraphicsView::AnchorViewCenter);
 
     setScene(new QGraphicsScene());
 
-    // (the view covers the whole pane and is moved by fitting, never by scroll bars)
+    // (the view covers the whole pane and is moved by fitting or panning/zooming, never by scroll bars)
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
+    m_canvasSize = QSizeF(kCanonicalCanvasSize, kCanonicalCanvasSize);
+
     // the document's area, a little lighter than what is around it, with a line round it
-    m_canvasItem = new QGraphicsRectItem();
+    m_canvasItem = new QGraphicsRectItem(QRectF(0.0, 0.0, kCanonicalCanvasSize, kCanonicalCanvasSize));
     m_canvasItem->setBrush(QBrush(Theme::altDarkBackground.darker(125)));
     QPen canvasPen(Theme::separator);
     canvasPen.setCosmetic(true);
@@ -46,10 +54,12 @@ SkeletonGraphicsWidget::SkeletonGraphicsWidget(const Document* document)
 
     m_backgroundItem = new QGraphicsPixmapItem();
     m_backgroundItem->setZValue(-5.0);
+    m_backgroundItem->hide();
     enableBackgroundBlur();
     scene()->addItem(m_backgroundItem);
 
     m_cursorNodeItem = new SkeletonGraphicsNodeItem();
+    m_cursorNodeItem->setBaseColor(viewPlaneNodeColor());
     m_cursorNodeItem->hide();
     m_cursorNodeItem->setData(0, "cursorNode");
     scene()->addItem(m_cursorNodeItem);
@@ -97,7 +107,7 @@ SkeletonGraphicsWidget::SkeletonGraphicsWidget(const Document* document)
     m_cutFaceEmptyHintItem->hide();
     scene()->addItem(m_cutFaceEmptyHintItem);
 
-    scene()->setSceneRect(rect());
+    scene()->setSceneRect(QRectF(-10.0 * kCanonicalCanvasSize, -10.0 * kCanonicalCanvasSize, 21.0 * kCanonicalCanvasSize, 21.0 * kCanonicalCanvasSize));
 
     setMouseTracking(true);
 
@@ -761,11 +771,32 @@ void SkeletonGraphicsWidget::updateItems()
     originChanged();
 }
 
+QColor SkeletonGraphicsWidget::viewPlaneNodeColor() const
+{
+    switch (m_viewPlane) {
+    case ViewPlane::Side:
+        return Theme::green;
+    case ViewPlane::Top:
+        return Theme::blue;
+    case ViewPlane::Front:
+    case ViewPlane::CutFace:
+    default:
+        return Theme::red;
+    }
+}
+
 void SkeletonGraphicsWidget::setViewPlane(ViewPlane plane)
 {
     if (m_viewPlane == plane)
         return;
     m_viewPlane = plane;
+    QColor nodeColor = viewPlaneNodeColor();
+    if (m_cursorNodeItem)
+        m_cursorNodeItem->setBaseColor(nodeColor);
+    for (auto& it : nodeItemMap)
+        it.second.first->setBaseColor(nodeColor);
+    for (auto& it : edgeItemMap)
+        it.second.first->updateAppearance();
     for (const auto& partEntry : m_document->partMap)
         partVisibleStateChanged(partEntry.first);
     updateItems();
@@ -774,6 +805,12 @@ void SkeletonGraphicsWidget::setViewPlane(ViewPlane plane)
     updateCutFaceMirrorPreview();
     updateModelMirrorPreview();
     scheduleFitContentInView();
+}
+
+void SkeletonGraphicsWidget::resetViewTransform()
+{
+    m_userTransformed = false;
+    fitContentInView();
 }
 
 QPointF SkeletonGraphicsWidget::projectNodeToScene(float x, float y, float z)
@@ -827,12 +864,14 @@ void SkeletonGraphicsWidget::setSelectionIds(const std::set<dust3d::Uuid>& nodeI
 void SkeletonGraphicsWidget::resizeEvent(QResizeEvent* event)
 {
     QGraphicsView::resizeEvent(event);
-    updateTurnaround();
+    if (!m_userTransformed)
+        fitContentInView();
 }
 
 void SkeletonGraphicsWidget::canvasResized()
 {
-    updateTurnaround();
+    if (!m_userTransformed)
+        fitContentInView();
 }
 
 void SkeletonGraphicsWidget::turnaroundChanged()
@@ -846,7 +885,7 @@ void SkeletonGraphicsWidget::setCanvasAreaVisible(bool visible)
         m_canvasItem->setVisible(visible && !isCutFaceEmptyState());
     // (nor the plain sheet that stands in for a turnaround when there is none)
     if (nullptr != m_backgroundItem)
-        m_backgroundItem->setVisible(visible && (ViewPlane::Front == m_viewPlane || ViewPlane::Side == m_viewPlane) && !m_document->isCutFaceEditMode());
+        m_backgroundItem->setVisible(visible && !m_document->turnaround.isNull() && (ViewPlane::Front == m_viewPlane || ViewPlane::Side == m_viewPlane) && !m_document->isCutFaceEditMode());
     // (the start screen's card is drawn in the dark background colour: it lies on the same)
     setBackgroundBrush(QBrush(visible ? QWidget::palette().color(QWidget::backgroundRole()) : Theme::darkBackground, Qt::SolidPattern));
     updateCutFaceGuides();
@@ -859,7 +898,8 @@ void SkeletonGraphicsWidget::scheduleFitContentInView()
     m_fitScheduled = true;
     QTimer::singleShot(0, this, [this]() {
         m_fitScheduled = false;
-        fitContentInView();
+        if (!m_userTransformed)
+            fitContentInView();
     });
 }
 
@@ -926,19 +966,24 @@ void SkeletonGraphicsWidget::fitContentInView()
 
 void SkeletonGraphicsWidget::updateTurnaround()
 {
-    QSize targetSize = size();
-    if (targetSize.isEmpty() && parentWidget())
-        targetSize = parentWidget()->rect().size();
-    if (targetSize.isEmpty())
-        targetSize = QSize(320, 320);
+    const QImage* turnaroundImage = &m_document->turnaround;
+    if (turnaroundImage->isNull() || ViewPlane::Top == m_viewPlane || ViewPlane::CutFace == m_viewPlane) {
+        delete m_backgroundImage;
+        m_backgroundImage = nullptr;
+        if (m_backgroundItem) {
+            m_backgroundItem->setPixmap(QPixmap());
+            m_backgroundItem->hide();
+        }
+        updateCutFaceGuides();
+        updateCutFaceMirrorPreview();
+        updateModelMirrorPreview();
+        if (!m_userTransformed)
+            scheduleFitContentInView();
+        return;
+    }
 
     QImage croppedImage;
-    const QImage* turnaroundImage = &m_document->turnaround;
-    QImage onePixel(1, 1, QImage::Format_ARGB32);
-    if (turnaroundImage->isNull() || ViewPlane::Top == m_viewPlane || ViewPlane::CutFace == m_viewPlane) {
-        onePixel.fill(Theme::separator);
-        turnaroundImage = &onePixel;
-    } else if (ViewPlane::Front == m_viewPlane && turnaroundImage->width() >= 2) {
+    if (ViewPlane::Front == m_viewPlane && turnaroundImage->width() >= 2) {
         croppedImage = turnaroundImage->copy(0, 0, turnaroundImage->width() / 2, turnaroundImage->height());
         turnaroundImage = &croppedImage;
     } else if (ViewPlane::Side == m_viewPlane && turnaroundImage->width() >= 2) {
@@ -955,7 +1000,7 @@ void SkeletonGraphicsWidget::updateTurnaround()
 
     QThread* thread = new QThread;
     m_backgroundTasks.add(thread);
-    m_turnaroundLoader = new TurnaroundLoader(*turnaroundImage, targetSize);
+    m_turnaroundLoader = new TurnaroundLoader(*turnaroundImage, QSize(static_cast<int>(kCanonicalCanvasSize), static_cast<int>(kCanonicalCanvasSize)));
     m_turnaroundLoader->moveToThread(thread);
     connect(thread, SIGNAL(started()), m_turnaroundLoader, SLOT(process()));
     connect(thread, &QThread::finished, this, &SkeletonGraphicsWidget::turnaroundImageReady);
@@ -969,17 +1014,21 @@ void SkeletonGraphicsWidget::turnaroundImageReady()
     delete m_backgroundImage;
     m_backgroundImage = m_turnaroundLoader->takeResultImage();
     if (m_backgroundImage && m_backgroundImage->width() > 0 && m_backgroundImage->height() > 0) {
-        double side = std::max(1.0, static_cast<double>(std::min(m_backgroundImage->width(), m_backgroundImage->height())));
-        m_canvasSize = QSizeF(side, side);
-        m_canvasItem->setRect(QRectF(0.0, 0.0, side, side));
-        scene()->setSceneRect(QRectF(-4.0 * side, -4.0 * side, 9.0 * side, 9.0 * side));
+        m_canvasSize = QSizeF(kCanonicalCanvasSize, kCanonicalCanvasSize);
+        m_canvasItem->setRect(QRectF(0.0, 0.0, kCanonicalCanvasSize, kCanonicalCanvasSize));
+        double maxDim = std::max(m_backgroundImage->width(), m_backgroundImage->height());
+        double s = kCanonicalCanvasSize / maxDim;
         m_backgroundItem->setPixmap(QPixmap::fromImage(*m_backgroundImage));
-        m_backgroundItem->setVisible((ViewPlane::Front == m_viewPlane || ViewPlane::Side == m_viewPlane) && m_canvasItem->isVisible());
+        m_backgroundItem->setScale(s);
+        m_backgroundItem->setPos((kCanonicalCanvasSize - m_backgroundImage->width() * s) * 0.5,
+            (kCanonicalCanvasSize - m_backgroundImage->height() * s) * 0.5);
+        m_backgroundItem->setVisible(!m_document->turnaround.isNull() && (ViewPlane::Front == m_viewPlane || ViewPlane::Side == m_viewPlane) && m_canvasItem->isVisible());
         updateItems();
         updateCutFaceGuides();
         updateCutFaceMirrorPreview();
         updateModelMirrorPreview();
-        fitContentInView();
+        if (!m_userTransformed)
+            fitContentInView();
     } else {
         qDebug() << "Fit turnaround failed";
     }
@@ -1037,9 +1086,6 @@ void SkeletonGraphicsWidget::editModeChanged()
 
 void SkeletonGraphicsWidget::mouseMoveEvent(QMouseEvent* event)
 {
-    if (m_modelWidget && m_modelWidget->inputMouseMoveEventFromOtherWidget(event))
-        return;
-
     QGraphicsView::mouseMoveEvent(event);
     mouseMove(event);
 }
@@ -1051,26 +1097,30 @@ bool SkeletonGraphicsWidget::rotated()
 
 bool SkeletonGraphicsWidget::inputWheelEventFromOtherWidget(QWheelEvent* event)
 {
-    if (!wheel(event)) {
-        if (m_modelWidget && m_modelWidget->inputWheelEventFromOtherWidget(event))
-            return true;
-    }
-    return true;
+    return wheel(event);
 }
 
 void SkeletonGraphicsWidget::wheelEvent(QWheelEvent* event)
 {
-    if (!wheel(event)) {
-        if (m_modelWidget && m_modelWidget->inputWheelEventFromOtherWidget(event))
-            return;
+    if (!QGuiApplication::queryKeyboardModifiers().testFlag(Qt::AltModifier) && wheel(event)) {
+        event->accept();
+        return;
+    }
+    int deltaY = event->angleDelta().y();
+    if (deltaY != 0) {
+        double factor = deltaY > 0 ? 1.15 : (1.0 / 1.15);
+        double currentScale = transform().m11();
+        double nextScale = currentScale * factor;
+        if (nextScale >= 0.1 && nextScale <= 20.0) {
+            scale(factor, factor);
+            m_userTransformed = true;
+        }
+        event->accept();
     }
 }
 
 void SkeletonGraphicsWidget::mouseReleaseEvent(QMouseEvent* event)
 {
-    if (m_modelWidget && m_modelWidget->inputMouseReleaseEventFromOtherWidget(event))
-        return;
-
     QGraphicsView::mouseReleaseEvent(event);
     mouseRelease(event);
 }
@@ -1909,8 +1959,8 @@ void SkeletonGraphicsWidget::rotateAllMainProfileCounterclockwise90DegreeAlongOr
 
 bool SkeletonGraphicsWidget::mouseRelease(QMouseEvent* event)
 {
-    if (event->button() == Qt::LeftButton) {
-        if (nullptr != m_rotatingNodeItem) {
+    if (event->button() == Qt::MiddleButton || event->button() == Qt::LeftButton) {
+        if (event->button() == Qt::LeftButton && nullptr != m_rotatingNodeItem) {
             if (scene())
                 scene()->update(m_rotatingNodeItem->sceneBoundingRect().adjusted(-40, -40, 40, 40));
             m_rotatingNodeItem = nullptr;
@@ -1924,6 +1974,8 @@ bool SkeletonGraphicsWidget::mouseRelease(QMouseEvent* event)
             m_dragStarted = false;
             updateCursor();
         }
+        if (event->button() == Qt::MiddleButton)
+            return processed;
         if (m_moveStarted) {
             m_moveStarted = false;
             m_lastRot = 0;
@@ -1946,6 +1998,13 @@ QPointF SkeletonGraphicsWidget::mouseEventScenePos(QMouseEvent* event)
 
 bool SkeletonGraphicsWidget::mousePress(QMouseEvent* event)
 {
+    if (event->button() == Qt::MiddleButton || (event->button() == Qt::LeftButton && QGuiApplication::queryKeyboardModifiers().testFlag(Qt::AltModifier))) {
+        m_dragStarted = true;
+        m_lastGlobalPos = event->globalPos();
+        m_userTransformed = true;
+        setCursor(Qt::ClosedHandCursor);
+        return true;
+    }
     if (event->button() == Qt::LeftButton) {
         if (Document::EditMode::Add == m_document->editMode) {
             if (isCutFaceEmptyState()) {
@@ -2138,6 +2197,10 @@ QPointF SkeletonGraphicsWidget::scenePosFromUnified(QPointF pos)
 
 bool SkeletonGraphicsWidget::mouseDoubleClick(QMouseEvent* event)
 {
+    if (event->button() == Qt::MiddleButton) {
+        resetViewTransform();
+        return true;
+    }
     if (m_hoveredNodeItem || m_hoveredEdgeItem) {
         if (Document::EditMode::Select == m_document->editMode)
             selectPartAll();
@@ -2673,6 +2736,7 @@ void SkeletonGraphicsWidget::nodeAdded(dust3d::Uuid nodeId)
             scheduleFitContentInView();
     }
     SkeletonGraphicsNodeItem* mainProfileItem = new SkeletonGraphicsNodeItem(Document::Profile::Main);
+    mainProfileItem->setBaseColor(viewPlaneNodeColor());
     mainProfileItem->setRotated(m_rotated);
     SkeletonGraphicsNodeItem* sideProfileItem = new SkeletonGraphicsNodeItem(Document::Profile::Side);
     sideProfileItem->setRotated(m_rotated);
@@ -3262,15 +3326,16 @@ void SkeletonGraphicsWidget::onCutFaceEditModeChanged(bool enabled, dust3d::Uuid
     m_cursorNodeItem->hide();
     m_cursorEdgeItem->hide();
 
+    m_userTransformed = false;
     for (const auto& partEntry : m_document->partMap)
         partVisibleStateChanged(partEntry.first);
 
     if (!m_canvasSize.isEmpty() && nullptr != m_canvasItem)
-        m_canvasItem->setRect(QRectF(0.0, 0.0, m_canvasSize.height(), m_canvasSize.height()));
+        m_canvasItem->setRect(QRectF(0.0, 0.0, kCanonicalCanvasSize, kCanonicalCanvasSize));
     if (nullptr != m_canvasItem)
         m_canvasItem->setVisible(!isCutFaceEmptyState());
     if (nullptr != m_backgroundItem && nullptr != m_canvasItem)
-        m_backgroundItem->setVisible((ViewPlane::Front == m_viewPlane || ViewPlane::Side == m_viewPlane) && !m_document->isCutFaceEditMode() && m_canvasItem->isVisible());
+        m_backgroundItem->setVisible(!m_document->turnaround.isNull() && (ViewPlane::Front == m_viewPlane || ViewPlane::Side == m_viewPlane) && !m_document->isCutFaceEditMode() && m_canvasItem->isVisible());
 
     originChanged();
     updateCutFaceGuides();
@@ -3788,6 +3853,7 @@ void SkeletonGraphicsWidget::copy()
 
 void SkeletonGraphicsWidget::removeAllContent()
 {
+    m_userTransformed = false;
     nodeItemMap.clear();
     scheduleFitContentInView();
     edgeItemMap.clear();
