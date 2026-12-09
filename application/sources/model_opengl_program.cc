@@ -75,7 +75,7 @@ void ModelOpenGLProgram::load(bool isCoreProfile)
         addShaderFromResource(QOpenGLShader::Vertex, ":/shaders/model_core.vert");
         addShaderFromResource(QOpenGLShader::Fragment, ":/shaders/model_core.frag");
     } else {
-#if defined(Q_OS_WASM)
+#if defined(Q_OS_WASM) || defined(Q_OS_ANDROID)
         addShaderFromResource(QOpenGLShader::Vertex, ":/shaders/model_wasm.vert");
         addShaderFromResource(QOpenGLShader::Fragment, ":/shaders/model_wasm.frag");
 #else

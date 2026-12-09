@@ -28,6 +28,9 @@
 #include "theme.h"
 #include "turnaround_image_editor_dialog.h"
 #include "turnaround_overlay_widget.h"
+#if defined(Q_OS_ANDROID)
+#include <android/log.h>
+#endif
 #include "uv_map_generator.h"
 #include "version.h"
 #include "world_widget.h"
@@ -97,6 +100,16 @@ QTextBrowser* g_supportersWidget = nullptr;
 
 void outputMessage(QtMsgType type, const QMessageLogContext& context, const QString& msg)
 {
+#if defined(Q_OS_ANDROID)
+    int priority = ANDROID_LOG_DEBUG;
+    if (type == QtWarningMsg)
+        priority = ANDROID_LOG_WARN;
+    else if (type == QtCriticalMsg)
+        priority = ANDROID_LOG_ERROR;
+    else if (type == QtFatalMsg)
+        priority = ANDROID_LOG_FATAL;
+    __android_log_print(priority, "Dust3D", "%s (%s:%d)", msg.toUtf8().constData(), context.file ? context.file : "", context.line);
+#endif
     if (g_logBrowser)
         g_logBrowser->outputMessage(type, msg, context.file, context.line);
 }

@@ -722,4 +722,10 @@ win32 {
     LIBS += -lopengl32
 }
 
+android {
+    ANDROID_TARGET_SDK_VERSION = 34
+    ANDROID_PACKAGE_SOURCE_DIR = $$PWD/android
+    LIBS += -llog
+}
+
 HEADERS += sources/background_task_group.h

@@ -20,8 +20,10 @@ bool ModelWidget::m_openGLIsCoreProfile = false;
 ModelWidget::ModelWidget(QWidget* parent)
     : QOpenGLWidget(parent)
 {
+#if !defined(Q_OS_ANDROID)
     setAttribute(Qt::WA_AlwaysStackOnTop);
     setAttribute(Qt::WA_TranslucentBackground);
+#endif
 
     QSurfaceFormat fmt = format();
     fmt.setAlphaBufferSize(8);
@@ -473,7 +475,11 @@ void ModelWidget::paintGL()
 {
     QOpenGLFunctions* f = QOpenGLContext::currentContext()->functions();
 
+#if defined(Q_OS_ANDROID)
+    f->glClearColor(0.118f, 0.118f, 0.118f, 1.0f);
+#else
     f->glClearColor(0.0, 0.0, 0.0, 0.0);
+#endif
     f->glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     f->glEnable(GL_BLEND);
     f->glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

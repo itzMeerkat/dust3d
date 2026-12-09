@@ -39,7 +39,7 @@ void MonochromeOpenGLProgram::load(bool isCoreProfile)
         addShaderFromResource(QOpenGLShader::Geometry, ":/shaders/monochrome_core.geom");
         addShaderFromResource(QOpenGLShader::Fragment, ":/shaders/monochrome_core.frag");
     } else {
-#if defined(Q_OS_WASM)
+#if defined(Q_OS_WASM) || defined(Q_OS_ANDROID)
         addShaderFromResource(QOpenGLShader::Vertex, ":/shaders/monochrome_wasm.vert");
         addShaderFromResource(QOpenGLShader::Fragment, ":/shaders/monochrome_wasm.frag");
 #else
