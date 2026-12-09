@@ -21,6 +21,7 @@ public:
     void setChecked(bool checked);
     void setDeactivated(bool deactivated);
     void setCutRotation(float rotation);
+    QPointF rotationHandleTip() const;
     bool deactivated();
     bool checked();
     bool hovered();

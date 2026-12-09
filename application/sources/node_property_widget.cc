@@ -8,6 +8,7 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QLabel>
 #include <QPixmap>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -23,6 +24,10 @@ NodePropertyWidget::NodePropertyWidget(Document* document,
     , m_document(document)
     , m_nodeIds(nodeIds)
 {
+    float initialRadius = 0.05f;
+    float initialX = 0.0f;
+    float initialY = 0.0f;
+    float initialZ = 0.0f;
     float initialCutRotation = 0.0f;
     float initialDeformWidth = 1.0f;
     float initialDeformThickness = 1.0f;
@@ -32,6 +37,10 @@ NodePropertyWidget::NodePropertyWidget(Document* document,
     for (const auto& nodeId : m_nodeIds) {
         const Document::Node* node = m_document ? m_document->findNode(nodeId) : nullptr;
         if (nullptr != node) {
+            initialRadius = node->radius;
+            initialX = node->getX();
+            initialY = node->getY();
+            initialZ = node->getZ();
             initialCutRotation = node->cutRotation;
             initialDeformWidth = node->deformWidth;
             initialDeformThickness = node->deformThickness;
@@ -42,7 +51,71 @@ NodePropertyWidget::NodePropertyWidget(Document* document,
         }
     }
 
+    QGroupBox* transformGroupBox = new QGroupBox(tr("Transform"));
+    QVBoxLayout* transformLayout = new QVBoxLayout;
+
+    m_radiusSpinBox = new QDoubleSpinBox;
+    m_radiusSpinBox->setRange(0.001, 1.0);
+    m_radiusSpinBox->setDecimals(3);
+    m_radiusSpinBox->setSingleStep(0.005);
+    m_radiusSpinBox->setValue(initialRadius);
+
+    connect(m_radiusSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double value) {
+        if (nullptr == m_document)
+            return;
+        m_document->batchChangeBegin();
+        for (const auto& nodeId : m_nodeIds)
+            m_document->setNodeRadius(nodeId, static_cast<float>(value));
+        m_document->batchChangeEnd();
+        m_document->saveSnapshot();
+    });
+
+    QHBoxLayout* radiusRow = new QHBoxLayout;
+    radiusRow->addWidget(new QLabel(tr("Radius")));
+    radiusRow->addWidget(m_radiusSpinBox, 1);
+    transformLayout->addLayout(radiusRow);
+
+    if (m_nodeIds.size() == 1) {
+        auto createCoordSpin = [](float value) {
+            QDoubleSpinBox* spin = new QDoubleSpinBox;
+            spin->setRange(-2.0, 4.0);
+            spin->setDecimals(3);
+            spin->setSingleStep(0.005);
+            spin->setValue(value);
+            return spin;
+        };
+        m_xSpinBox = createCoordSpin(initialX);
+        m_ySpinBox = createCoordSpin(initialY);
+        m_zSpinBox = createCoordSpin(initialZ);
+
+        auto applyOrigin = [this]() {
+            if (nullptr == m_document || m_nodeIds.empty() || !m_xSpinBox || !m_ySpinBox || !m_zSpinBox)
+                return;
+            m_document->setNodeOrigin(m_nodeIds.front(),
+                static_cast<float>(m_xSpinBox->value()),
+                static_cast<float>(m_ySpinBox->value()),
+                static_cast<float>(m_zSpinBox->value()));
+            m_document->saveSnapshot();
+        };
+        connect(m_xSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [applyOrigin](double) { applyOrigin(); });
+        connect(m_ySpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [applyOrigin](double) { applyOrigin(); });
+        connect(m_zSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [applyOrigin](double) { applyOrigin(); });
+
+        QHBoxLayout* xyzRow = new QHBoxLayout;
+        xyzRow->setSpacing(4);
+        xyzRow->addWidget(new QLabel("X"));
+        xyzRow->addWidget(m_xSpinBox, 1);
+        xyzRow->addWidget(new QLabel("Y"));
+        xyzRow->addWidget(m_ySpinBox, 1);
+        xyzRow->addWidget(new QLabel("Z"));
+        xyzRow->addWidget(m_zSpinBox, 1);
+        transformLayout->addLayout(xyzRow);
+    }
+
+    transformGroupBox->setLayout(transformLayout);
+
     QComboBox* cutFaceComboBox = new QComboBox;
+    m_cutFaceComboBox = cutFaceComboBox;
     cutFaceComboBox->setIconSize(QSize(24, 24));
     cutFaceComboBox->addItem(tr("Inherit Part"), QString());
     int initialComboIndex = 0;
@@ -128,11 +201,13 @@ NodePropertyWidget::NodePropertyWidget(Document* document,
     cutFaceGroupBox->setLayout(cutFaceLayout);
 
     QSlider* rotationSlider = new QSlider(Qt::Horizontal);
+    m_rotationSlider = rotationSlider;
     rotationSlider->setRange(-180, 180);
-    rotationSlider->setFixedWidth(Theme::sidebarPreferredWidth * 0.6);
+    rotationSlider->setMinimumWidth(70);
     rotationSlider->setValue(qRound(initialCutRotation * 180.0f));
 
     QDoubleSpinBox* rotationSpinBox = new QDoubleSpinBox;
+    m_rotationSpinBox = rotationSpinBox;
     rotationSpinBox->setRange(-180.0, 180.0);
     rotationSpinBox->setDecimals(1);
     rotationSpinBox->setSingleStep(5.0);
@@ -189,7 +264,7 @@ NodePropertyWidget::NodePropertyWidget(Document* document,
 
     QHBoxLayout* rotationLayout = new QHBoxLayout;
     rotationLayout->addWidget(rotationEraser);
-    rotationLayout->addWidget(rotationSlider);
+    rotationLayout->addWidget(rotationSlider, 1);
     rotationLayout->addWidget(rotationSpinBox);
     rotationLayout->addWidget(rotationMinus90Button);
     rotationLayout->addWidget(rotationPlus90Button);
@@ -198,11 +273,13 @@ NodePropertyWidget::NodePropertyWidget(Document* document,
     cutRotationGroupBox->setLayout(rotationLayout);
 
     FloatNumberWidget* widthWidget = new FloatNumberWidget;
+    m_widthWidget = widthWidget;
     widthWidget->setItemName(tr("Width"));
     widthWidget->setRange(0, 2);
     widthWidget->setValue(initialDeformWidth);
 
     FloatNumberWidget* thicknessWidget = new FloatNumberWidget;
+    m_thicknessWidget = thicknessWidget;
     thicknessWidget->setItemName(tr("Thickness"));
     thicknessWidget->setRange(0, 2);
     thicknessWidget->setValue(initialDeformThickness);
@@ -256,11 +333,82 @@ NodePropertyWidget::NodePropertyWidget(Document* document,
     deformGroupBox->setLayout(deformLayout);
 
     QVBoxLayout* mainLayout = new QVBoxLayout;
+    mainLayout->setContentsMargins(0, 0, 0, 0);
+    mainLayout->addWidget(transformGroupBox);
     mainLayout->addWidget(cutFaceGroupBox);
     mainLayout->addWidget(cutRotationGroupBox);
     mainLayout->addWidget(deformGroupBox);
-    mainLayout->setSizeConstraint(QLayout::SetFixedSize);
 
     setLayout(mainLayout);
-    setFixedSize(minimumSizeHint());
+    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
+
+    if (nullptr != m_document) {
+        connect(m_document, &Document::nodeRadiusChanged, this, [this](dust3d::Uuid) { syncFromDocument(); });
+        connect(m_document, &Document::nodeOriginChanged, this, [this](dust3d::Uuid) { syncFromDocument(); });
+        connect(m_document, &Document::nodeCutRotationChanged, this, [this](dust3d::Uuid) { syncFromDocument(); });
+        connect(m_document, &Document::nodeCutFaceChanged, this, [this](dust3d::Uuid) { syncFromDocument(); });
+        connect(m_document, &Document::nodeDeformWidthChanged, this, [this](dust3d::Uuid) { syncFromDocument(); });
+        connect(m_document, &Document::nodeDeformThicknessChanged, this, [this](dust3d::Uuid) { syncFromDocument(); });
+    }
+}
+
+void NodePropertyWidget::syncFromDocument()
+{
+    if (nullptr == m_document)
+        return;
+
+    const Document::Node* firstNode = nullptr;
+    for (const auto& nodeId : m_nodeIds) {
+        firstNode = m_document->findNode(nodeId);
+        if (nullptr != firstNode)
+            break;
+    }
+    if (nullptr == firstNode)
+        return;
+
+    if (m_radiusSpinBox) {
+        QSignalBlocker blocker(m_radiusSpinBox);
+        m_radiusSpinBox->setValue(firstNode->radius);
+    }
+    if (m_xSpinBox) {
+        QSignalBlocker blocker(m_xSpinBox);
+        m_xSpinBox->setValue(firstNode->getX());
+    }
+    if (m_ySpinBox) {
+        QSignalBlocker blocker(m_ySpinBox);
+        m_ySpinBox->setValue(firstNode->getY());
+    }
+    if (m_zSpinBox) {
+        QSignalBlocker blocker(m_zSpinBox);
+        m_zSpinBox->setValue(firstNode->getZ());
+    }
+    if (m_rotationSlider) {
+        QSignalBlocker blocker(m_rotationSlider);
+        m_rotationSlider->setValue(qRound(firstNode->cutRotation * 180.0f));
+    }
+    if (m_rotationSpinBox) {
+        QSignalBlocker blocker(m_rotationSpinBox);
+        m_rotationSpinBox->setValue(firstNode->cutRotation * 180.0);
+    }
+    if (m_widthWidget) {
+        QSignalBlocker blocker(m_widthWidget);
+        m_widthWidget->setValue(firstNode->deformWidth);
+    }
+    if (m_thicknessWidget) {
+        QSignalBlocker blocker(m_thicknessWidget);
+        m_thicknessWidget->setValue(firstNode->deformThickness);
+    }
+    if (m_cutFaceComboBox) {
+        QSignalBlocker blocker(m_cutFaceComboBox);
+        QString targetData;
+        if (firstNode->hasCutFaceSettings) {
+            if (dust3d::CutFace::UserDefined == firstNode->cutFace)
+                targetData = QString("custom:%1").arg(QString::fromStdString(firstNode->cutFaceLinkedId.toString()));
+            else
+                targetData = QString("preset:%1").arg((int)firstNode->cutFace);
+        }
+        int matchedIndex = m_cutFaceComboBox->findData(targetData);
+        if (matchedIndex >= 0)
+            m_cutFaceComboBox->setCurrentIndex(matchedIndex);
+    }
 }

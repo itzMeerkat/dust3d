@@ -3570,6 +3570,71 @@ dust3d::Uuid Document::createNewCutFacePart(const QString& name)
     return newUuid;
 }
 
+dust3d::Uuid Document::createNewCutFacePartFromPreset(const QString& name, int sides)
+{
+    sides = std::max(3, std::min(16, sides));
+    const auto newUuid = dust3d::Uuid::createUuid();
+    Document::Part& part = partMap[newUuid];
+    part.id = newUuid;
+    part.target = dust3d::PartTarget::CutFace;
+    part.xMirrored = false;
+
+    QString partName = name.trimmed();
+    if (partName.isEmpty()) {
+        int cutFaceIndex = 1;
+        for (const auto& partEntry : partMap) {
+            if (partEntry.first != newUuid && partEntry.second.target == dust3d::PartTarget::CutFace)
+                ++cutFaceIndex;
+        }
+        partName = tr("Cut Face %1").arg(cutFaceIndex);
+    }
+    part.name = partName;
+
+    emit partAdded(newUuid);
+    addPartToComponent(newUuid, dust3d::Uuid());
+    renameComponent(part.componentId, partName);
+    setCutFaceEditMode(true, newUuid);
+
+    float z = originSettled() ? getOriginZ() : 1.5f;
+    float polyRadius = 0.16f;
+    float nodeRadius = 0.02f;
+    std::vector<dust3d::Uuid> createdNodeIds;
+    createdNodeIds.reserve(sides);
+    const double startAngle = -M_PI * 0.5 + (sides == 4 ? M_PI * 0.25 : 0.0);
+    for (int i = 0; i < sides; ++i) {
+        double angle = startAngle + (2.0 * M_PI * i) / sides;
+        float x = 0.5f + static_cast<float>(polyRadius * std::cos(angle));
+        float y = 0.5f + static_cast<float>(polyRadius * std::sin(angle));
+        Document::Node node;
+        node.partId = newUuid;
+        node.setRadius(nodeRadius);
+        node.setX(x);
+        node.setY(y);
+        node.setZ(z);
+        nodeMap[node.id] = node;
+        partMap[newUuid].nodeIds.push_back(node.id);
+        createdNodeIds.push_back(node.id);
+        emit nodeAdded(node.id);
+    }
+
+    for (int i = 0; i < sides; ++i) {
+        dust3d::Uuid fromId = createdNodeIds[i];
+        dust3d::Uuid toId = createdNodeIds[(i + 1) % sides];
+        Document::Edge edge;
+        edge.partId = newUuid;
+        edge.nodeIds.push_back(fromId);
+        edge.nodeIds.push_back(toId);
+        edgeMap[edge.id] = edge;
+        nodeMap[fromId].edgeIds.push_back(edge.id);
+        nodeMap[toId].edgeIds.push_back(edge.id);
+        emit edgeAdded(edge.id);
+    }
+
+    emit skeletonChanged();
+    saveSnapshot();
+    return newUuid;
+}
+
 void Document::setPartImportedModelId(dust3d::Uuid partId, dust3d::Uuid importedModelId)
 {
     auto part = partMap.find(partId);

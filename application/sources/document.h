@@ -489,6 +489,7 @@ public slots:
     void setNodeDeformThickness(dust3d::Uuid nodeId, float thickness);
     void setCutFaceEditMode(bool enabled, dust3d::Uuid partId = dust3d::Uuid());
     dust3d::Uuid createNewCutFacePart(const QString& name = QString());
+    dust3d::Uuid createNewCutFacePartFromPreset(const QString& name, int sides);
     void setEditMode(EditMode mode);
     void setNodeAddProfile(Profile profile);
     void uiReady();

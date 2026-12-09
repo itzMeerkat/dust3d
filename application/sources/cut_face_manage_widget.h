@@ -28,6 +28,7 @@ private:
 
     Document* m_document = nullptr;
     QPushButton* m_newButton = nullptr;
+    QPushButton* m_presetButton = nullptr;
     QPushButton* m_propertyButton = nullptr;
     QPushButton* m_deleteButton = nullptr;
     QListWidget* m_listWidget = nullptr;

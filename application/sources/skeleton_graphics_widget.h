@@ -31,6 +31,7 @@ class SkeletonGraphicsWidget : public QGraphicsView {
 public:
     ~SkeletonGraphicsWidget();
 signals:
+    void viewportActivated(SkeletonGraphicsWidget* widget);
     void addNode(float x, float y, float z, float radius, dust3d::Uuid fromNodeId);
     void scaleNodeByAddRadius(dust3d::Uuid nodeId, float amount);
     void moveNodeBy(dust3d::Uuid nodeId, float x, float y, float z);
@@ -71,6 +72,7 @@ signals:
     void setYlockState(bool locked);
     void setZlockState(bool locked);
     void setNodeOrigin(dust3d::Uuid nodeId, float x, float y, float z);
+    void setNodeCutRotation(dust3d::Uuid nodeId, float cutRotation);
     void zoomRenderedModelBy(float delta);
     void switchNodeXZ(dust3d::Uuid nodeId);
     void enableAllPositionRelatedLocks();
@@ -87,7 +89,15 @@ signals:
     void nodePicked(const dust3d::Uuid& nodeId);
 
 public:
+    enum class ViewPlane {
+        Front = 0,
+        Side,
+        Top,
+        CutFace
+    };
     SkeletonGraphicsWidget(const Document* document);
+    void setViewPlane(ViewPlane plane);
+    ViewPlane viewPlane() const { return m_viewPlane; }
     std::map<dust3d::Uuid, std::pair<SkeletonGraphicsNodeItem*, SkeletonGraphicsNodeItem*>> nodeItemMap;
     std::map<dust3d::Uuid, std::pair<SkeletonGraphicsEdgeItem*, SkeletonGraphicsEdgeItem*>> edgeItemMap;
     bool mouseMove(QMouseEvent* event);
@@ -134,7 +144,9 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void keyReleaseEvent(QKeyEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 public slots:
+    void setSelectionIds(const std::set<dust3d::Uuid>& nodeIds, const std::set<dust3d::Uuid>& edgeIds);
     void nodeAdded(dust3d::Uuid nodeId);
     void edgeAdded(dust3d::Uuid edgeId);
     void nodeRemoved(dust3d::Uuid nodeId);
@@ -254,6 +266,8 @@ private:
     QPointF mouseEventScenePos(QMouseEvent* event);
     QPointF scenePosToUnified(QPointF pos);
     QPointF scenePosFromUnified(QPointF pos);
+    QPointF projectNodeToScene(float x, float y, float z);
+    void moveNodeInViewPlane(dust3d::Uuid nodeId, float dxUnified, float dyUnified);
     float sceneRadiusToUnified(float radius);
     float sceneRadiusFromUnified(float radius);
     void updateTurnaround();
@@ -282,6 +296,7 @@ private:
 
 private:
     const Document* m_document = nullptr;
+    ViewPlane m_viewPlane = ViewPlane::Front;
     QGraphicsPixmapItem* m_backgroundItem = nullptr;
     bool m_turnaroundChanged = false;
     TurnaroundLoader* m_turnaroundLoader = nullptr;
@@ -335,8 +350,11 @@ private:
     QGraphicsLineItem* m_cutFaceSymmetryAxisItem = nullptr;
     QGraphicsLineItem* m_modelSymmetryAxisItem = nullptr;
     QGraphicsSimpleTextItem* m_cutFaceEmptyHintItem = nullptr;
+    std::vector<QGraphicsLineItem*> m_cutFaceGridItems;
     std::vector<QGraphicsItem*> m_cutFaceMirrorPreviewItems;
     std::vector<QGraphicsItem*> m_modelMirrorPreviewItems;
+    SkeletonGraphicsNodeItem* m_rotatingNodeItem = nullptr;
+    bool m_rotationDragMoved = false;
 };
 
 class SkeletonGraphicsContainerWidget : public QWidget {

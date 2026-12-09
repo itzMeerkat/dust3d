@@ -25,11 +25,13 @@ CutFaceManageWidget::CutFaceManageWidget(Document* document, QWidget* parent)
         return button;
     };
 
-    m_newButton = createButton(Theme::awesome()->icon(fa::plus), tr("Create new Cut Face"));
+    m_newButton = createButton(Theme::awesome()->icon(fa::plus), tr("Create blank Cut Face"));
+    m_presetButton = createButton(Theme::awesome()->icon(fa::objectgroup), tr("Create Cut Face from Preset Shape"));
     m_propertyButton = createButton(Theme::awesome()->icon(fa::sliders), tr("Configure Cut Face properties"));
     m_deleteButton = createButton(Theme::awesome()->icon(fa::trash), tr("Delete selected Cut Face"));
 
     toolsLayout->addWidget(m_newButton);
+    toolsLayout->addWidget(m_presetButton);
     toolsLayout->addStretch();
     toolsLayout->addWidget(m_propertyButton);
     toolsLayout->addWidget(m_deleteButton);
@@ -49,6 +51,30 @@ CutFaceManageWidget::CutFaceManageWidget(Document* document, QWidget* parent)
             return;
         m_document->createNewCutFacePart();
         m_document->setEditMode(Document::EditMode::Add);
+    });
+
+    connect(m_presetButton, &QPushButton::clicked, this, [this]() {
+        if (nullptr == m_document)
+            return;
+        QMenu menu(this);
+        struct PresetItem {
+            QString label;
+            int sides;
+        };
+        const PresetItem presets[] = {
+            { tr("Triangle (3 pts)"), 3 },
+            { tr("Quad (4 pts)"), 4 },
+            { tr("Hexagon (6 pts)"), 6 },
+            { tr("Octagon (8 pts)"), 8 },
+        };
+        for (const auto& preset : presets) {
+            QAction* act = menu.addAction(preset.label);
+            connect(act, &QAction::triggered, this, [this, preset]() {
+                m_document->createNewCutFacePartFromPreset(QString(), preset.sides);
+                m_document->setEditMode(Document::EditMode::Select);
+            });
+        }
+        menu.exec(QCursor::pos());
     });
 
     connect(m_propertyButton, &QPushButton::clicked, this, [this]() {

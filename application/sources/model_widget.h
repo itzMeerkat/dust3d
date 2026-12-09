@@ -40,6 +40,7 @@ public:
     bool isWireframeVisible();
     void setWireframeVisible(bool visible);
     void toggleRotation();
+    bool isRotationActive() const { return nullptr != m_rotationTimer && m_rotationTimer->isActive(); }
     void enableMove(bool enabled);
     void enableZoom(bool enabled);
     void enableMousePicking(bool enabled);

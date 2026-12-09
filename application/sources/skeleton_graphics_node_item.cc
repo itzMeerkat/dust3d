@@ -152,10 +152,20 @@ void SkeletonGraphicsNodeItem::setCutRotation(float rotation)
     update();
 }
 
+QPointF SkeletonGraphicsNodeItem::rotationHandleTip() const
+{
+    QPointF center(rect().center().x() + pos().x(), rect().center().y() + pos().y());
+    double r = rect().width() * 0.5;
+    double angle = static_cast<double>(m_cutRotation) * M_PI - M_PI * 0.5;
+    return QPointF(center.x() + r * std::cos(angle), center.y() + r * std::sin(angle));
+}
+
 void SkeletonGraphicsNodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget)
 {
     QGraphicsEllipseItem::paint(painter, option, widget);
-    if (std::fabs(m_cutRotation) <= 1e-4f || m_deactivated)
+    if (m_deactivated)
+        return;
+    if (!m_checked && std::fabs(m_cutRotation) <= 1e-4f)
         return;
 
     QPointF center = origin();
@@ -163,13 +173,36 @@ void SkeletonGraphicsNodeItem::paint(QPainter* painter, const QStyleOptionGraphi
     double angle = static_cast<double>(m_cutRotation) * M_PI - M_PI * 0.5;
     QPointF tip(center.x() + r * std::cos(angle), center.y() + r * std::sin(angle));
 
-    QPen tickPen(QColor(255, 200, 70, 230), 1.5);
+    QColor handleColor = m_checked ? QColor(255, 212, 82, 245) : QColor(255, 200, 70, 210);
+    QPen tickPen(handleColor, m_checked ? 2.0 : 1.5);
     tickPen.setCosmetic(true);
     painter->save();
     painter->setPen(tickPen);
     painter->drawLine(center, tip);
-    painter->setBrush(QBrush(QColor(255, 200, 70, 230)));
-    double dotRadius = std::clamp(r * 0.14, 1.5, 3.0);
+    painter->setBrush(QBrush(handleColor));
+    double dotRadius = m_checked ? std::clamp(r * 0.18, 2.5, 4.5) : std::clamp(r * 0.14, 1.5, 3.0);
     painter->drawEllipse(tip, dotRadius, dotRadius);
+
+    if (m_checked && std::fabs(m_cutRotation) > 1e-4f) {
+        QString label = QString("%1°").arg(qRound(m_cutRotation * 180.0f));
+        QFont f = painter->font();
+        f.setPointSize(8);
+        f.setBold(true);
+        painter->setFont(f);
+        QFontMetrics fm(f);
+        QRect textRect = fm.boundingRect(label);
+        QPointF labelCenter = center + (tip - center) * 1.25;
+        if (r < 14.0)
+            labelCenter = tip + QPointF(12.0, -8.0);
+        QRectF pill(labelCenter.x() - textRect.width() * 0.5 - 4.0,
+            labelCenter.y() - textRect.height() * 0.5 - 2.0,
+            textRect.width() + 8.0,
+            textRect.height() + 4.0);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(QColor(24, 24, 24, 205));
+        painter->drawRoundedRect(pill, 3.0, 3.0);
+        painter->setPen(handleColor);
+        painter->drawText(pill, Qt::AlignCenter, label);
+    }
     painter->restore();
 }

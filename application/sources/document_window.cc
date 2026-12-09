@@ -5,6 +5,7 @@
 #include "cut_face_manage_widget.h"
 #include "cut_face_preview.h"
 #include "document.h"
+#include "inspector_widget.h"
 #include "document_saver.h"
 #include "export_animation_worker.h"
 #include "export_progress_widget.h"
@@ -33,6 +34,7 @@
 #include <QAbstractSpinBox>
 #include <QActionGroup>
 #include <QApplication>
+#include <QCheckBox>
 #include <QChildEvent>
 #include <QDesktopServices>
 #include <QDialog>
@@ -42,6 +44,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QFrame>
 #include <QGraphicsOpacityEffect>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -56,6 +59,10 @@
 #include <QPushButton>
 #include <QRandomGenerator>
 #include <QScrollArea>
+#include <QSignalBlocker>
+#include <QSplitter>
+#include <QStackedWidget>
+#include <QStatusBar>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -201,15 +208,23 @@ DocumentWindow::DocumentWindow()
 
     m_document = new Document;
 
-    SkeletonGraphicsWidget* canvasGraphicsWidget = new SkeletonGraphicsWidget(m_document);
-    m_canvasGraphicsWidget = canvasGraphicsWidget;
+    m_frontCanvasWidget = new SkeletonGraphicsWidget(m_document);
+    m_frontCanvasWidget->setViewPlane(SkeletonGraphicsWidget::ViewPlane::Front);
+    m_sideCanvasWidget = new SkeletonGraphicsWidget(m_document);
+    m_sideCanvasWidget->setViewPlane(SkeletonGraphicsWidget::ViewPlane::Side);
+    m_topCanvasWidget = new SkeletonGraphicsWidget(m_document);
+    m_topCanvasWidget->setViewPlane(SkeletonGraphicsWidget::ViewPlane::Top);
+    m_cutFaceCanvasWidget = new SkeletonGraphicsWidget(m_document);
+    m_cutFaceCanvasWidget->setViewPlane(SkeletonGraphicsWidget::ViewPlane::CutFace);
+    m_allCanvasWidgets = { m_frontCanvasWidget, m_sideCanvasWidget, m_topCanvasWidget, m_cutFaceCanvasWidget };
+    m_canvasGraphicsWidget = m_frontCanvasWidget;
 
     QVBoxLayout* toolButtonLayout = new QVBoxLayout;
     toolButtonLayout->setSpacing(0);
     toolButtonLayout->setContentsMargins(5, 10, 4, 0);
 
     ToolbarButton* addButton = new ToolbarButton(":/resources/toolbar_add_red.svg");
-    addButton->setToolTip(tr("Add node to canvas (A)\nRight-click to toggle main/side profile"));
+    addButton->setToolTip(tr("Add node to active viewport (A)"));
 
     ToolbarButton* selectButton = new ToolbarButton(":/resources/toolbar_pointer.svg");
     selectButton->setToolTip(tr("Select node on canvas (S)"));
@@ -272,59 +287,100 @@ DocumentWindow::DocumentWindow()
     mainLeftLayout->addLayout(logoLayout);
     mainLeftLayout->addSpacing(10);
 
-    GraphicsContainerWidget* containerWidget = new GraphicsContainerWidget;
-    containerWidget->setGraphicsWidget(canvasGraphicsWidget);
-    QGridLayout* containerLayout = new QGridLayout;
-    containerLayout->setSpacing(0);
-    containerLayout->setContentsMargins(1, 1, 1, 1);
-    containerLayout->addWidget(canvasGraphicsWidget);
-    containerWidget->setLayout(containerLayout);
-    containerWidget->setMinimumSize(200, 200);
-
-    m_graphicsContainerWidget = containerWidget;
-
     m_turnaroundShortcutsOverlay = new TurnaroundOverlayWidget(this, this);
     m_turnaroundShortcutsOverlay->setVisible(false);
 
-    auto repositionOverlay = [=]() {
-        if (nullptr == m_turnaroundShortcutsOverlay)
-            return;
-        const QSize size = this->size();
-        const int width = qBound(420, int(size.width() * 0.42), qMin(560, size.width() - 80));
-        m_turnaroundShortcutsOverlay->setFixedWidth(width);
-        m_turnaroundShortcutsOverlay->setMinimumHeight(340);
-        m_turnaroundShortcutsOverlay->adjustSize();
-        const int x = qMax(0, (size.width() - m_turnaroundShortcutsOverlay->width()) / 2);
-        const int y = qMax(0, (size.height() - m_turnaroundShortcutsOverlay->height()) / 2);
-        m_turnaroundShortcutsOverlay->move(x, y);
-        m_turnaroundShortcutsOverlay->raise();
-    };
-
-    connect(containerWidget, &GraphicsContainerWidget::containerSizeChanged,
-        [=](QSize) {
-            repositionOverlay();
-        });
-
-    repositionOverlay();
-
-    m_modelRenderWidget = new ModelWidget(containerWidget);
+    m_modelRenderWidget = new ModelWidget;
     m_modelRenderWidget->setMoveAndZoomByWindow(false);
-    m_modelRenderWidget->move(0, 0);
-    m_modelRenderWidget->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_modelRenderWidget->setAttribute(Qt::WA_TransparentForMouseEvents, false);
+    m_modelRenderWidget->setAttribute(Qt::WA_AlwaysStackOnTop, false);
+    m_modelRenderWidget->setNotGraphics(true);
+    m_modelRenderWidget->enableMove(true);
+    m_modelRenderWidget->enableZoom(true);
     m_modelRenderWidget->toggleWireframe();
     m_modelRenderWidget->disableCullFace();
-    m_modelRenderWidget->setEyePosition(QVector3D(0.0, 0.0, -4.0));
-    m_modelRenderWidget->setMoveToPosition(QVector3D(-0.5, -0.5, 0.0));
+    m_modelRenderWidget->setEyePosition(QVector3D(0.0, 0.0, -2.8));
+    m_modelRenderWidget->setMoveToPosition(QVector3D(0.0, 0.0, 0.0));
 
-    connect(containerWidget, &GraphicsContainerWidget::containerSizeChanged,
-        m_modelRenderWidget, &ModelWidget::canvasResized);
+    auto makeViewportFrame = [this](const QString& title, QWidget* content, SkeletonGraphicsWidget* canvasWidget) -> QFrame* {
+        QFrame* frame = new QFrame;
+        frame->setObjectName("viewportFrame");
+        frame->setMinimumSize(140, 140);
+        frame->setStyleSheet("QFrame#viewportFrame { background: #1e1e1e; border: 1px solid #383838; }");
 
-    m_canvasGraphicsWidget->setModelWidget(m_modelRenderWidget);
-    containerWidget->setModelWidget(m_modelRenderWidget);
+        QWidget* header = new QWidget;
+        header->setFixedHeight(22);
+        header->setFocusPolicy(Qt::NoFocus);
+        header->setStyleSheet("QWidget { background: #242424; border-bottom: 1px solid #323232; }");
+        QHBoxLayout* headerLayout = new QHBoxLayout(header);
+        headerLayout->setContentsMargins(8, 0, 8, 0);
+        QLabel* titleLabel = new QLabel(title);
+        titleLabel->setStyleSheet("QLabel { color: #cccccc; font-size: 11px; font-weight: 600; border: none; background: transparent; }");
+        headerLayout->addWidget(titleLabel);
+        headerLayout->addStretch();
+
+        QVBoxLayout* frameLayout = new QVBoxLayout(frame);
+        frameLayout->setContentsMargins(1, 1, 1, 1);
+        frameLayout->setSpacing(0);
+        frameLayout->addWidget(header);
+        frameLayout->addWidget(content, 1);
+
+        if (nullptr != canvasWidget)
+            m_viewportFrames[canvasWidget] = frame;
+        return frame;
+    };
+
+    QFrame* frontFrame = makeViewportFrame(tr("Front (XY)"), m_frontCanvasWidget, m_frontCanvasWidget);
+    QFrame* sideFrame = makeViewportFrame(tr("Side (ZY)"), m_sideCanvasWidget, m_sideCanvasWidget);
+    QFrame* topFrame = makeViewportFrame(tr("Top (XZ)"), m_topCanvasWidget, m_topCanvasWidget);
+    QFrame* perspectiveFrame = makeViewportFrame(tr("3D View"), m_modelRenderWidget, nullptr);
+    QFrame* cutFaceFrame = makeViewportFrame(tr("Cut Face (2D)"), m_cutFaceCanvasWidget, m_cutFaceCanvasWidget);
+
+    m_topRowSplitter = new QSplitter(Qt::Horizontal);
+    m_topRowSplitter->setChildrenCollapsible(false);
+    m_topRowSplitter->addWidget(frontFrame);
+    m_topRowSplitter->addWidget(sideFrame);
+    m_topRowSplitter->setSizes({ 500, 500 });
+
+    m_bottomRowSplitter = new QSplitter(Qt::Horizontal);
+    m_bottomRowSplitter->setChildrenCollapsible(false);
+    m_bottomRowSplitter->addWidget(topFrame);
+    m_bottomRowSplitter->addWidget(perspectiveFrame);
+    m_bottomRowSplitter->setSizes({ 500, 500 });
+
+    connect(m_topRowSplitter, &QSplitter::splitterMoved, this, [this](int, int) {
+        if (m_syncingSplitters)
+            return;
+        m_syncingSplitters = true;
+        m_bottomRowSplitter->setSizes(m_topRowSplitter->sizes());
+        m_syncingSplitters = false;
+    });
+    connect(m_bottomRowSplitter, &QSplitter::splitterMoved, this, [this](int, int) {
+        if (m_syncingSplitters)
+            return;
+        m_syncingSplitters = true;
+        m_topRowSplitter->setSizes(m_bottomRowSplitter->sizes());
+        m_syncingSplitters = false;
+    });
+
+    m_quadVerticalSplitter = new QSplitter(Qt::Vertical);
+    m_quadVerticalSplitter->setChildrenCollapsible(false);
+    m_quadVerticalSplitter->addWidget(m_topRowSplitter);
+    m_quadVerticalSplitter->addWidget(m_bottomRowSplitter);
+    m_quadVerticalSplitter->setSizes({ 500, 500 });
+
+    m_workspaceStack = new QStackedWidget;
+    m_workspaceStack->addWidget(m_quadVerticalSplitter);
+    m_workspaceStack->addWidget(cutFaceFrame);
+    m_workspaceStack->setCurrentIndex(0);
+
+    for (SkeletonGraphicsWidget* canvas : m_allCanvasWidgets)
+        canvas->setModelWidget(m_modelRenderWidget);
 
     setTabPosition(Qt::RightDockWidgetArea, QTabWidget::East);
 
     QDockWidget* partsDocker = new QDockWidget(tr("Parts"), this);
+    m_partsDocker = partsDocker;
     partsDocker->setAllowedAreas(Qt::RightDockWidgetArea);
     m_partManageWidget = new PartManageWidget(m_document);
     partsDocker->setWidget(m_partManageWidget);
@@ -353,6 +409,13 @@ DocumentWindow::DocumentWindow()
     tabifyDockWidget(m_cutFacesDocker, m_bonesDocker);
     tabifyDockWidget(m_bonesDocker, m_animationsDocker);
 
+    m_inspectorDocker = new QDockWidget(tr("Properties"), this);
+    m_inspectorDocker->setAllowedAreas(Qt::RightDockWidgetArea);
+    m_inspectorWidget = new InspectorWidget(m_document);
+    m_inspectorDocker->setWidget(m_inspectorWidget);
+    addDockWidget(Qt::RightDockWidgetArea, m_inspectorDocker);
+    splitDockWidget(partsDocker, m_inspectorDocker, Qt::Vertical);
+
     // Re-raise the overlay whenever a dock tab changes, because Qt raises the
     // newly-active dock widget and would otherwise cover the overlay.
     for (QTabBar* tabBar : findChildren<QTabBar*>()) {
@@ -368,19 +431,154 @@ DocumentWindow::DocumentWindow()
 
     partsDocker->raise();
 
-    QWidget* titleBarWidget = new QWidget;
-    titleBarWidget->setFixedHeight(1);
+    // Compact Viewport Toolbar
+    QWidget* viewportToolbar = new QWidget;
+    viewportToolbar->setFixedHeight(32);
+    viewportToolbar->setStyleSheet("QWidget { background: #262626; border-bottom: 1px solid #383838; }");
+    QHBoxLayout* viewportToolbarLayout = new QHBoxLayout(viewportToolbar);
+    viewportToolbarLayout->setContentsMargins(8, 3, 8, 3);
+    viewportToolbarLayout->setSpacing(4);
 
-    QHBoxLayout* titleBarLayout = new QHBoxLayout;
-    titleBarLayout->addStretch();
-    titleBarWidget->setLayout(titleBarLayout);
+    auto createViewportToolButton = [](const QString& text, bool checkable, const QString& tip) {
+        QToolButton* btn = new QToolButton;
+        btn->setText(text);
+        btn->setCheckable(checkable);
+        btn->setFocusPolicy(Qt::NoFocus);
+        btn->setToolTip(tip);
+        return btn;
+    };
+
+    m_toolbarAddButton = createViewportToolButton(tr("Add"), true, tr("Add nodes to active viewport (A)"));
+    m_toolbarSelectButton = createViewportToolButton(tr("Select"), true, tr("Select / move nodes (S)"));
+
+    QFrame* toolbarSep1 = new QFrame;
+    toolbarSep1->setFrameShape(QFrame::VLine);
+    toolbarSep1->setFixedWidth(1);
+    toolbarSep1->setStyleSheet("QFrame { background: #3f3f3f; }");
+
+    m_toolbarWireframeButton = createViewportToolButton(tr("Wire"), true, tr("Toggle 3D Wireframe (W)"));
+    m_toolbarColorButton = createViewportToolButton(tr("Color"), true, tr("Toggle Color / Shading"));
+
+    QFrame* toolbarSep2 = new QFrame;
+    toolbarSep2->setFrameShape(QFrame::VLine);
+    toolbarSep2->setFixedWidth(1);
+    toolbarSep2->setStyleSheet("QFrame { background: #3f3f3f; }");
+
+    QToolButton* camFrontBtn = createViewportToolButton(tr("Front"), false, tr("3D View: Front"));
+    QToolButton* camSideBtn = createViewportToolButton(tr("Side"), false, tr("3D View: Side"));
+    QToolButton* camTopBtn = createViewportToolButton(tr("Top"), false, tr("3D View: Top"));
+    QToolButton* camResetBtn = createViewportToolButton(tr("3D Reset"), false, tr("Reset 3D Camera Orbit"));
+
+    viewportToolbarLayout->addWidget(m_toolbarAddButton);
+    viewportToolbarLayout->addWidget(m_toolbarSelectButton);
+    viewportToolbarLayout->addSpacing(4);
+    viewportToolbarLayout->addWidget(toolbarSep1);
+    viewportToolbarLayout->addSpacing(4);
+    viewportToolbarLayout->addWidget(m_toolbarWireframeButton);
+    viewportToolbarLayout->addWidget(m_toolbarColorButton);
+    viewportToolbarLayout->addStretch();
+    viewportToolbarLayout->addWidget(toolbarSep2);
+    viewportToolbarLayout->addSpacing(4);
+    viewportToolbarLayout->addWidget(camFrontBtn);
+    viewportToolbarLayout->addWidget(camSideBtn);
+    viewportToolbarLayout->addWidget(camTopBtn);
+    viewportToolbarLayout->addWidget(camResetBtn);
+
+    connect(m_toolbarAddButton, &QToolButton::clicked, this, [this]() {
+        m_document->setEditMode(Document::EditMode::Add);
+    });
+    connect(m_toolbarSelectButton, &QToolButton::clicked, this, [this]() {
+        m_document->setEditMode(Document::EditMode::Select);
+    });
+    connect(m_toolbarWireframeButton, &QToolButton::clicked, this, [this]() {
+        m_modelRenderWidget->toggleWireframe();
+        m_boneManageWidget->setWireframeVisible(m_modelRenderWidget->isWireframeVisible());
+        updateViewportToolbarState();
+    });
+    connect(m_toolbarColorButton, &QToolButton::clicked, this, [this]() {
+        toggleRenderColor();
+        updateViewportToolbarState();
+    });
+    connect(camFrontBtn, &QToolButton::clicked, this, [this]() {
+        m_modelRenderWidget->setXRotation(0);
+        m_modelRenderWidget->setYRotation(0);
+        m_modelRenderWidget->setZRotation(0);
+    });
+    connect(camSideBtn, &QToolButton::clicked, this, [this]() {
+        m_modelRenderWidget->setXRotation(0);
+        m_modelRenderWidget->setYRotation(90 * 16);
+        m_modelRenderWidget->setZRotation(0);
+    });
+    connect(camTopBtn, &QToolButton::clicked, this, [this]() {
+        m_modelRenderWidget->setXRotation(90 * 16);
+        m_modelRenderWidget->setYRotation(0);
+        m_modelRenderWidget->setZRotation(0);
+    });
+    connect(camResetBtn, &QToolButton::clicked, this, [this]() {
+        m_modelRenderWidget->setXRotation(ModelWidget::m_defaultXRotation);
+        m_modelRenderWidget->setYRotation(ModelWidget::m_defaultYRotation);
+        m_modelRenderWidget->setZRotation(ModelWidget::m_defaultZRotation);
+    });
+
+    // Cut Face Editing Mode Top Banner
+    m_cutFaceBanner = new QWidget;
+    m_cutFaceBanner->setStyleSheet("QWidget { background: #2d2623; border-left: 3px solid #fc6621; border-bottom: 1px solid #3f3835; }");
+    QHBoxLayout* bannerLayout = new QHBoxLayout(m_cutFaceBanner);
+    bannerLayout->setContentsMargins(10, 4, 10, 4);
+    bannerLayout->setSpacing(12);
+
+    m_cutFaceBannerLabel = new QLabel(tr("Editing Cut Face"));
+    m_cutFaceBannerLabel->setStyleSheet("QLabel { font-weight: 600; color: #f6ede8; border: none; background: transparent; }");
+    m_cutFaceBannerMirrorCheck = new QCheckBox(tr("Mirror X"));
+    m_cutFaceBannerMirrorCheck->setFocusPolicy(Qt::NoFocus);
+    m_cutFaceBannerPreserveCenterCheck = new QCheckBox(tr("Preserve Center"));
+    m_cutFaceBannerPreserveCenterCheck->setFocusPolicy(Qt::NoFocus);
+    QPushButton* cutFaceBannerBackButton = new QPushButton(tr("Back to Model"));
+    cutFaceBannerBackButton->setFocusPolicy(Qt::NoFocus);
+    cutFaceBannerBackButton->setStyleSheet("QPushButton { background: #3e3531; border: 1px solid #594b45; border-radius: 3px; padding: 3px 10px; } QPushButton:hover { background: #4d413b; }");
+
+    bannerLayout->addWidget(m_cutFaceBannerLabel);
+    bannerLayout->addWidget(m_cutFaceBannerMirrorCheck);
+    bannerLayout->addWidget(m_cutFaceBannerPreserveCenterCheck);
+    bannerLayout->addStretch();
+    bannerLayout->addWidget(cutFaceBannerBackButton);
+    m_cutFaceBanner->hide();
+
+    connect(m_cutFaceBannerMirrorCheck, &QCheckBox::clicked, this, [this](bool checked) {
+        dust3d::Uuid partId = m_document->editingCutFacePartId();
+        if (partId.isNull())
+            return;
+        m_document->setPartXmirrorState(partId, checked);
+        m_document->saveSnapshot();
+    });
+    connect(m_cutFaceBannerPreserveCenterCheck, &QCheckBox::clicked, this, [this](bool checked) {
+        dust3d::Uuid partId = m_document->editingCutFacePartId();
+        if (partId.isNull())
+            return;
+        m_document->setPartCutFacePreserveCenterState(partId, checked);
+        m_document->saveSnapshot();
+    });
+    connect(cutFaceBannerBackButton, &QPushButton::clicked, this, [this]() {
+        m_partsDocker->show();
+        m_partsDocker->raise();
+        m_document->setCutFaceEditMode(false);
+    });
 
     QVBoxLayout* canvasLayout = new QVBoxLayout;
     canvasLayout->setSpacing(0);
     canvasLayout->setContentsMargins(0, 0, 0, 0);
-    canvasLayout->addWidget(titleBarWidget);
-    canvasLayout->addWidget(containerWidget);
-    canvasLayout->setStretch(1, 1);
+    canvasLayout->addWidget(viewportToolbar);
+    canvasLayout->addWidget(m_cutFaceBanner);
+    canvasLayout->addWidget(m_workspaceStack, 1);
+
+    // Bottom Status Bar
+    m_statusSelectionLabel = new QLabel;
+    m_statusSelectionLabel->setStyleSheet("QLabel { padding: 0 6px; color: #c8c8c8; }");
+    m_statusMeshLabel = new QLabel;
+    m_statusMeshLabel->setStyleSheet("QLabel { padding: 0 8px; color: #a8c4a8; }");
+    statusBar()->setSizeGripEnabled(false);
+    statusBar()->addWidget(m_statusSelectionLabel, 1);
+    statusBar()->addPermanentWidget(m_statusMeshLabel);
 
     QWidget* leftToolPanel = new QWidget;
     leftToolPanel->setLayout(mainLeftLayout);
@@ -507,13 +705,19 @@ DocumentWindow::DocumentWindow()
     m_undoAction = new QAction(tr("&Undo"), this);
     m_undoAction->setShortcut(QKeySequence::Undo);
     m_undoAction->setShortcutContext(Qt::WidgetShortcut); // shortcut handled by QShortcut below
-    connect(m_undoAction, &QAction::triggered, m_canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutUndo);
+    connect(m_undoAction, &QAction::triggered, this, [this]() {
+        if (m_canvasGraphicsWidget)
+            m_canvasGraphicsWidget->shortcutUndo();
+    });
     m_editMenu->addAction(m_undoAction);
 
     m_redoAction = new QAction(tr("&Redo"), this);
     m_redoAction->setShortcuts({ QKeySequence::Redo, QKeySequence(Qt::CTRL | Qt::Key_Y) });
     m_redoAction->setShortcutContext(Qt::WidgetShortcut); // shortcut handled by QShortcut below
-    connect(m_redoAction, &QAction::triggered, m_canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutRedo);
+    connect(m_redoAction, &QAction::triggered, this, [this]() {
+        if (m_canvasGraphicsWidget)
+            m_canvasGraphicsWidget->shortcutRedo();
+    });
     m_editMenu->addAction(m_redoAction);
 
     m_editMenu->addSeparator();
@@ -521,25 +725,37 @@ DocumentWindow::DocumentWindow()
     m_cutAction = new QAction(tr("Cu&t"), this);
     m_cutAction->setShortcut(QKeySequence::Cut);
     m_cutAction->setShortcutContext(Qt::WidgetShortcut); // shortcut handled by QShortcut below
-    connect(m_cutAction, &QAction::triggered, m_canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutCut);
+    connect(m_cutAction, &QAction::triggered, this, [this]() {
+        if (m_canvasGraphicsWidget)
+            m_canvasGraphicsWidget->shortcutCut();
+    });
     m_editMenu->addAction(m_cutAction);
 
     m_copyAction = new QAction(tr("&Copy"), this);
     m_copyAction->setShortcut(QKeySequence::Copy);
     m_copyAction->setShortcutContext(Qt::WidgetShortcut); // shortcut handled by QShortcut below
-    connect(m_copyAction, &QAction::triggered, m_canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutCopy);
+    connect(m_copyAction, &QAction::triggered, this, [this]() {
+        if (m_canvasGraphicsWidget)
+            m_canvasGraphicsWidget->shortcutCopy();
+    });
     m_editMenu->addAction(m_copyAction);
 
     m_pasteAction = new QAction(tr("&Paste"), this);
     m_pasteAction->setShortcut(QKeySequence::Paste);
     m_pasteAction->setShortcutContext(Qt::WidgetShortcut); // shortcut handled by QShortcut below
-    connect(m_pasteAction, &QAction::triggered, m_canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutPaste);
+    connect(m_pasteAction, &QAction::triggered, this, [this]() {
+        if (m_canvasGraphicsWidget)
+            m_canvasGraphicsWidget->shortcutPaste();
+    });
     m_editMenu->addAction(m_pasteAction);
 
     m_deleteAction = new QAction(tr("&Delete"), this);
     m_deleteAction->setShortcut(QKeySequence::Delete);
     m_deleteAction->setShortcutContext(Qt::WidgetShortcut); // shortcut handled by QShortcut below
-    connect(m_deleteAction, &QAction::triggered, m_canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutDelete);
+    connect(m_deleteAction, &QAction::triggered, this, [this]() {
+        if (m_canvasGraphicsWidget)
+            m_canvasGraphicsWidget->shortcutDelete();
+    });
     m_editMenu->addAction(m_deleteAction);
 
     m_editMenu->addSeparator();
@@ -551,7 +767,10 @@ DocumentWindow::DocumentWindow()
     m_selectAllAction = new QAction(tr("Select &All"), this);
     m_selectAllAction->setShortcut(QKeySequence::SelectAll);
     m_selectAllAction->setShortcutContext(Qt::WidgetShortcut); // shortcut handled by QShortcut below
-    connect(m_selectAllAction, &QAction::triggered, m_canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutSelectAll);
+    connect(m_selectAllAction, &QAction::triggered, this, [this]() {
+        if (m_canvasGraphicsWidget)
+            m_canvasGraphicsWidget->shortcutSelectAll();
+    });
     m_editMenu->addAction(m_selectAllAction);
 
     // The QAction shortcuts above are set to WidgetShortcut so the action's
@@ -576,18 +795,15 @@ DocumentWindow::DocumentWindow()
     connect(m_toggleWireframeAction, &QAction::triggered, [=]() {
         m_modelRenderWidget->toggleWireframe();
         m_boneManageWidget->setWireframeVisible(m_modelRenderWidget->isWireframeVisible());
+        updateViewportToolbarState();
     });
     m_viewMenu->addAction(m_toggleWireframeAction);
 
-    m_toggleRotationAction = new QAction(tr("Toggle Rotation"), this);
-    m_toggleRotationAction->setShortcut(Qt::Key_R);
-    connect(m_toggleRotationAction, &QAction::triggered, [=]() {
-        m_modelRenderWidget->toggleRotation();
-    });
-    m_viewMenu->addAction(m_toggleRotationAction);
-
     m_toggleColorAction = new QAction(tr("Toggle Color"), this);
-    connect(m_toggleColorAction, &QAction::triggered, this, &DocumentWindow::toggleRenderColor);
+    connect(m_toggleColorAction, &QAction::triggered, this, [=]() {
+        toggleRenderColor();
+        updateViewportToolbarState();
+    });
     m_viewMenu->addAction(m_toggleColorAction);
 
     // The atlas of the document: its size, and the soft light painted into its colour
@@ -649,6 +865,13 @@ DocumentWindow::DocumentWindow()
         partsDocker->raise();
     });
     m_windowMenu->addAction(m_showPartsListAction);
+
+    m_showPropertiesAction = new QAction(tr("Properties"), this);
+    connect(m_showPropertiesAction, &QAction::triggered, [=]() {
+        m_inspectorDocker->show();
+        m_inspectorDocker->raise();
+    });
+    m_windowMenu->addAction(m_showPropertiesAction);
 
     m_showCutFacesListAction = new QAction(tr("Cut Faces"), this);
     connect(m_showCutFacesListAction, &QAction::triggered, [=]() {
@@ -743,11 +966,6 @@ DocumentWindow::DocumentWindow()
     connect(m_keyboardShortcutsAction, &QAction::triggered, this, &DocumentWindow::showKeyboardShortcuts);
     m_helpMenu->addAction(m_keyboardShortcutsAction);
 
-    connect(containerWidget, &GraphicsContainerWidget::containerSizeChanged,
-        canvasGraphicsWidget, &SkeletonGraphicsWidget::canvasResized);
-
-    connect(m_document, &Document::turnaroundChanged,
-        canvasGraphicsWidget, &SkeletonGraphicsWidget::turnaroundChanged);
     connect(m_document, &Document::turnaroundChanged,
         this, &DocumentWindow::updateTurnaroundShortcutsOverlay);
     connect(m_document, &Document::skeletonChanged,
@@ -756,22 +974,6 @@ DocumentWindow::DocumentWindow()
 
     connect(addButton, &QPushButton::clicked, [=]() {
         m_document->setEditMode(Document::EditMode::Add);
-    });
-
-    addButton->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(addButton, &QPushButton::customContextMenuRequested, [=]() {
-        if (m_document->nodeAddProfile == Document::Profile::Main) {
-            m_document->setNodeAddProfile(Document::Profile::Side);
-        } else {
-            m_document->setNodeAddProfile(Document::Profile::Main);
-        }
-    });
-
-    connect(m_document, &Document::nodeAddProfileChanged, [=](Document::Profile profile) {
-        if (profile == Document::Profile::Main)
-            addButton->setIcon(":/resources/toolbar_add_red.svg");
-        else
-            addButton->setIcon(":/resources/toolbar_add_green.svg");
     });
 
     connect(selectButton, &QPushButton::clicked, [=]() {
@@ -799,106 +1001,141 @@ DocumentWindow::DocumentWindow()
         }
     });
 
-    connect(m_document, &Document::editModeChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::editModeChanged);
+    connect(m_partManageWidget, &PartManageWidget::componentSelectionChanged, m_inspectorWidget, &InspectorWidget::setSelectedComponents);
 
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutToggleWireframe, [=]() {
-        m_modelRenderWidget->toggleWireframe();
-        m_boneManageWidget->setWireframeVisible(m_modelRenderWidget->isWireframeVisible());
-    });
+    for (SkeletonGraphicsWidget* canvasWidget : m_allCanvasWidgets) {
+        connect(m_document, &Document::turnaroundChanged, canvasWidget, &SkeletonGraphicsWidget::turnaroundChanged);
+        connect(m_document, &Document::editModeChanged, canvasWidget, &SkeletonGraphicsWidget::editModeChanged);
 
-    //connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutToggleFlatShading, [=]() {
-    //    Preferences::instance().setFlatShading(!Preferences::instance().flatShading());
-    //});
+        connect(canvasWidget, &SkeletonGraphicsWidget::shortcutToggleWireframe, this, [=]() {
+            m_modelRenderWidget->toggleWireframe();
+            m_boneManageWidget->setWireframeVisible(m_modelRenderWidget->isWireframeVisible());
+            updateViewportToolbarState();
+        });
 
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutToggleRotation, this, &DocumentWindow::toggleRotation);
+        connect(canvasWidget, &SkeletonGraphicsWidget::zoomRenderedModelBy, m_modelRenderWidget, &ModelWidget::zoom);
 
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::zoomRenderedModelBy, m_modelRenderWidget, &ModelWidget::zoom);
+        connect(canvasWidget, &SkeletonGraphicsWidget::addNode, m_document, &Document::addNode);
+        connect(canvasWidget, &SkeletonGraphicsWidget::scaleNodeByAddRadius, m_document, &Document::scaleNodeByAddRadius);
+        connect(canvasWidget, &SkeletonGraphicsWidget::moveNodeBy, m_document, &Document::moveNodeBy);
+        connect(canvasWidget, &SkeletonGraphicsWidget::setNodeOrigin, m_document, &Document::setNodeOrigin);
+        connect(canvasWidget, &SkeletonGraphicsWidget::setNodeCutRotation, m_document, &Document::setNodeCutRotation);
+        connect(canvasWidget, &SkeletonGraphicsWidget::removeNode, m_document, &Document::removeNode);
+        connect(canvasWidget, &SkeletonGraphicsWidget::removePart, m_document, &Document::removePart);
+        connect(canvasWidget, &SkeletonGraphicsWidget::setEditMode, m_document, &Document::setEditMode);
+        connect(canvasWidget, &SkeletonGraphicsWidget::removeEdge, m_document, &Document::removeEdge);
+        connect(canvasWidget, &SkeletonGraphicsWidget::addEdge, m_document, &Document::addEdge);
+        connect(canvasWidget, &SkeletonGraphicsWidget::groupOperationAdded, m_document, &Document::saveSnapshot);
+        connect(canvasWidget, &SkeletonGraphicsWidget::undo, m_document, &Document::undo);
+        connect(canvasWidget, &SkeletonGraphicsWidget::redo, m_document, &Document::redo);
+        connect(canvasWidget, &SkeletonGraphicsWidget::paste, m_document, &Document::paste);
+        connect(canvasWidget, &SkeletonGraphicsWidget::batchChangeBegin, m_document, &Document::batchChangeBegin);
+        connect(canvasWidget, &SkeletonGraphicsWidget::batchChangeEnd, m_document, &Document::batchChangeEnd);
+        connect(canvasWidget, &SkeletonGraphicsWidget::breakEdge, m_document, &Document::breakEdge);
+        connect(canvasWidget, &SkeletonGraphicsWidget::reduceNode, m_document, &Document::reduceNode);
+        connect(canvasWidget, &SkeletonGraphicsWidget::reverseEdge, m_document, &Document::reverseEdge);
+        connect(canvasWidget, &SkeletonGraphicsWidget::moveOriginBy, m_document, &Document::moveOriginBy);
+        connect(canvasWidget, &SkeletonGraphicsWidget::partChecked, m_document, &Document::partChecked);
+        connect(canvasWidget, &SkeletonGraphicsWidget::partUnchecked, m_document, &Document::partUnchecked);
+        connect(canvasWidget, &SkeletonGraphicsWidget::switchNodeXZ, m_document, &Document::switchNodeXZ);
 
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::addNode, m_document, &Document::addNode);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::scaleNodeByAddRadius, m_document, &Document::scaleNodeByAddRadius);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::moveNodeBy, m_document, &Document::moveNodeBy);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::setNodeOrigin, m_document, &Document::setNodeOrigin);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::removeNode, m_document, &Document::removeNode);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::removePart, m_document, &Document::removePart);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::setEditMode, m_document, &Document::setEditMode);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::removeEdge, m_document, &Document::removeEdge);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::addEdge, m_document, &Document::addEdge);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::groupOperationAdded, m_document, &Document::saveSnapshot);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::undo, m_document, &Document::undo);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::redo, m_document, &Document::redo);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::paste, m_document, &Document::paste);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::batchChangeBegin, m_document, &Document::batchChangeBegin);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::batchChangeEnd, m_document, &Document::batchChangeEnd);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::breakEdge, m_document, &Document::breakEdge);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::reduceNode, m_document, &Document::reduceNode);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::reverseEdge, m_document, &Document::reverseEdge);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::moveOriginBy, m_document, &Document::moveOriginBy);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::partChecked, m_document, &Document::partChecked);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::partUnchecked, m_document, &Document::partUnchecked);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::switchNodeXZ, m_document, &Document::switchNodeXZ);
+        connect(canvasWidget, &SkeletonGraphicsWidget::setPartLockState, m_document, &Document::setPartLockState);
+        connect(canvasWidget, &SkeletonGraphicsWidget::setPartVisibleState, m_document, &Document::setPartVisibleState);
+        connect(canvasWidget, &SkeletonGraphicsWidget::setPartSubdivState, m_document, &Document::setPartSubdivState);
+        connect(canvasWidget, &SkeletonGraphicsWidget::setPartChamferState, m_document, &Document::setPartChamferState);
+        connect(canvasWidget, &SkeletonGraphicsWidget::setPartColorState, m_document, [this](const dust3d::Uuid& partId, bool hasColor, QColor color) {
+            const Document::Part* part = this->m_document->findPart(partId);
+            if (nullptr == part)
+                return;
+            this->m_document->setComponentColorState(part->componentId, hasColor, color);
+        });
+        connect(canvasWidget, &SkeletonGraphicsWidget::setPartDisableState, m_document, &Document::setPartDisableState);
+        connect(canvasWidget, &SkeletonGraphicsWidget::setPartXmirrorState, m_document, &Document::setPartXmirrorState);
+        connect(canvasWidget, &SkeletonGraphicsWidget::setPartRoundState, m_document, &Document::setPartRoundState);
+        connect(canvasWidget, &SkeletonGraphicsWidget::setPartWrapState, m_document, &Document::setPartCutRotation);
 
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::setPartLockState, m_document, &Document::setPartLockState);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::setPartVisibleState, m_document, &Document::setPartVisibleState);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::setPartSubdivState, m_document, &Document::setPartSubdivState);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::setPartChamferState, m_document, &Document::setPartChamferState);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::setPartColorState, m_document, [this](const dust3d::Uuid& partId, bool hasColor, QColor color) {
-        const Document::Part* part = this->m_document->findPart(partId);
-        if (nullptr == part)
-            return;
-        this->m_document->setComponentColorState(part->componentId, hasColor, color);
-    });
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::setPartDisableState, m_document, &Document::setPartDisableState);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::setPartXmirrorState, m_document, &Document::setPartXmirrorState);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::setPartRoundState, m_document, &Document::setPartRoundState);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::setPartWrapState, m_document, &Document::setPartCutRotation);
+        connect(canvasWidget, &SkeletonGraphicsWidget::setXlockState, m_document, &Document::setXlockState);
+        connect(canvasWidget, &SkeletonGraphicsWidget::setYlockState, m_document, &Document::setYlockState);
+        connect(canvasWidget, &SkeletonGraphicsWidget::setZlockState, m_document, &Document::setZlockState);
 
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::setXlockState, m_document, &Document::setXlockState);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::setYlockState, m_document, &Document::setYlockState);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::setZlockState, m_document, &Document::setZlockState);
+        connect(canvasWidget, &SkeletonGraphicsWidget::enableAllPositionRelatedLocks, m_document, &Document::enableAllPositionRelatedLocks);
+        connect(canvasWidget, &SkeletonGraphicsWidget::disableAllPositionRelatedLocks, m_document, &Document::disableAllPositionRelatedLocks);
 
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::enableAllPositionRelatedLocks, m_document, &Document::enableAllPositionRelatedLocks);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::disableAllPositionRelatedLocks, m_document, &Document::disableAllPositionRelatedLocks);
+        connect(canvasWidget, &SkeletonGraphicsWidget::changeTurnaround, this, &DocumentWindow::changeTurnaround);
+        connect(canvasWidget, &SkeletonGraphicsWidget::loadedTurnaroundImageFiles, this, &DocumentWindow::loadTurnaroundImageFiles);
+        connect(canvasWidget, &SkeletonGraphicsWidget::droppedDs3File, this, &DocumentWindow::openDroppedDs3File);
+        connect(canvasWidget, &SkeletonGraphicsWidget::open, this, &DocumentWindow::open);
 
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::changeTurnaround, this, &DocumentWindow::changeTurnaround);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::loadedTurnaroundImageFiles, this, &DocumentWindow::loadTurnaroundImageFiles);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::droppedDs3File, this, &DocumentWindow::openDroppedDs3File);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::open, this, &DocumentWindow::open);
+        connect(canvasWidget, &SkeletonGraphicsWidget::showOrHideAllComponents, m_document, &Document::showOrHideAllComponents);
+        connect(canvasWidget, &SkeletonGraphicsWidget::showAllOrHideOtherComponents, m_document, &Document::showAllOrHideOtherComponents);
 
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::showOrHideAllComponents, m_document, &Document::showOrHideAllComponents);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::showAllOrHideOtherComponents, m_document, &Document::showAllOrHideOtherComponents);
+        connect(m_document, &Document::nodeAdded, canvasWidget, &SkeletonGraphicsWidget::nodeAdded);
+        connect(m_document, &Document::nodeRemoved, canvasWidget, &SkeletonGraphicsWidget::nodeRemoved);
+        connect(m_document, &Document::edgeAdded, canvasWidget, &SkeletonGraphicsWidget::edgeAdded);
+        connect(m_document, &Document::edgeRemoved, canvasWidget, &SkeletonGraphicsWidget::edgeRemoved);
+        connect(m_document, &Document::nodeRadiusChanged, canvasWidget, &SkeletonGraphicsWidget::nodeRadiusChanged);
+        connect(m_document, &Document::nodeOriginChanged, canvasWidget, &SkeletonGraphicsWidget::nodeOriginChanged);
+        connect(m_document, &Document::nodeCutRotationChanged, canvasWidget, &SkeletonGraphicsWidget::nodeCutRotationChanged);
+        connect(m_document, &Document::edgeReversed, canvasWidget, &SkeletonGraphicsWidget::edgeReversed);
+        connect(m_document, &Document::edgeNodeChanged, canvasWidget, &SkeletonGraphicsWidget::edgeNodeChanged);
+        connect(m_document, &Document::partVisibleStateChanged, canvasWidget, &SkeletonGraphicsWidget::partVisibleStateChanged);
+        connect(m_document, &Document::partDisableStateChanged, canvasWidget, &SkeletonGraphicsWidget::partVisibleStateChanged);
+        connect(m_document, &Document::partTargetChanged, canvasWidget, &SkeletonGraphicsWidget::partVisibleStateChanged);
+        connect(m_document, &Document::partXmirrorStateChanged, canvasWidget, &SkeletonGraphicsWidget::partXmirrorStateChanged);
+        connect(m_document, &Document::cutFaceEditModeChanged, canvasWidget, &SkeletonGraphicsWidget::onCutFaceEditModeChanged);
+        connect(m_document, &Document::cleanup, canvasWidget, &SkeletonGraphicsWidget::removeAllContent);
+        connect(m_document, &Document::originChanged, canvasWidget, &SkeletonGraphicsWidget::originChanged);
+        connect(m_document, &Document::checkPart, canvasWidget, &SkeletonGraphicsWidget::selectPartAllById);
+        connect(m_document, &Document::enableBackgroundBlur, canvasWidget, &SkeletonGraphicsWidget::enableBackgroundBlur);
+        connect(m_document, &Document::disableBackgroundBlur, canvasWidget, &SkeletonGraphicsWidget::disableBackgroundBlur);
+        connect(m_document, &Document::uncheckAll, canvasWidget, &SkeletonGraphicsWidget::unselectAll);
+        connect(m_document, &Document::checkNode, canvasWidget, &SkeletonGraphicsWidget::addSelectNode);
+        connect(m_document, &Document::checkEdge, canvasWidget, &SkeletonGraphicsWidget::addSelectEdge);
+        connect(m_document, &Document::pasteDone, canvasWidget, &SkeletonGraphicsWidget::switchProfileOnRangeSelection);
+        connect(m_document, &Document::clearSelections, canvasWidget, &SkeletonGraphicsWidget::clearRangeSelection);
 
-    connect(m_document, &Document::nodeAdded, canvasGraphicsWidget, &SkeletonGraphicsWidget::nodeAdded);
-    connect(m_document, &Document::nodeRemoved, canvasGraphicsWidget, &SkeletonGraphicsWidget::nodeRemoved);
-    connect(m_document, &Document::edgeAdded, canvasGraphicsWidget, &SkeletonGraphicsWidget::edgeAdded);
-    connect(m_document, &Document::edgeRemoved, canvasGraphicsWidget, &SkeletonGraphicsWidget::edgeRemoved);
-    connect(m_document, &Document::nodeRadiusChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::nodeRadiusChanged);
-    connect(m_document, &Document::nodeOriginChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::nodeOriginChanged);
-    connect(m_document, &Document::nodeCutRotationChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::nodeCutRotationChanged);
-    connect(m_document, &Document::edgeReversed, canvasGraphicsWidget, &SkeletonGraphicsWidget::edgeReversed);
-    connect(m_document, &Document::edgeNodeChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::edgeNodeChanged);
-    connect(m_document, &Document::partVisibleStateChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::partVisibleStateChanged);
-    connect(m_document, &Document::partDisableStateChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::partVisibleStateChanged);
-    connect(m_document, &Document::partTargetChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::partVisibleStateChanged);
-    connect(m_document, &Document::partXmirrorStateChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::partXmirrorStateChanged);
-    connect(m_document, &Document::cutFaceEditModeChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::onCutFaceEditModeChanged);
+        connect(m_partManageWidget, &PartManageWidget::unselectAllOnCanvas, canvasWidget, &SkeletonGraphicsWidget::unselectAll);
+        connect(m_partManageWidget, &PartManageWidget::selectPartOnCanvas, canvasWidget, &SkeletonGraphicsWidget::addPartToSelection);
+
+        connect(canvasWidget, &SkeletonGraphicsWidget::partComponentChecked, m_partManageWidget, &PartManageWidget::selectComponentByPartId);
+        connect(canvasWidget, &SkeletonGraphicsWidget::showComponentPropertyRequested, m_partManageWidget, &PartManageWidget::showComponentPropertyForParts);
+        connect(canvasWidget, &SkeletonGraphicsWidget::showNodePropertyRequested, this, &DocumentWindow::showNodePropertyForNodes);
+
+        connect(canvasWidget, &SkeletonGraphicsWidget::viewportActivated, this, &DocumentWindow::setActiveCanvasWidget);
+        connect(canvasWidget, &SkeletonGraphicsWidget::skeletonSelectionChanged, this, [this, canvasWidget]() {
+            if (m_syncingSelection)
+                return;
+            syncSelectionFrom(canvasWidget);
+            std::set<dust3d::Uuid> nodeIdSet;
+            canvasWidget->readSkeletonNodeAndEdgeIdSetFromRangeSelection(&nodeIdSet);
+            std::vector<dust3d::Uuid> nodeIds(nodeIdSet.begin(), nodeIdSet.end());
+            m_inspectorWidget->setSelectedNodes(nodeIds);
+            updateStatusBar();
+        });
+    }
+
     connect(m_document, &Document::cutFaceEditModeChanged, this, &DocumentWindow::updateTurnaroundShortcutsOverlay);
-    connect(m_document, &Document::cleanup, canvasGraphicsWidget, &SkeletonGraphicsWidget::removeAllContent);
-    connect(m_document, &Document::originChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::originChanged);
-    connect(m_document, &Document::checkPart, canvasGraphicsWidget, &SkeletonGraphicsWidget::selectPartAllById);
-    connect(m_document, &Document::enableBackgroundBlur, canvasGraphicsWidget, &SkeletonGraphicsWidget::enableBackgroundBlur);
-    connect(m_document, &Document::disableBackgroundBlur, canvasGraphicsWidget, &SkeletonGraphicsWidget::disableBackgroundBlur);
-    connect(m_document, &Document::uncheckAll, canvasGraphicsWidget, &SkeletonGraphicsWidget::unselectAll);
-    connect(m_document, &Document::checkNode, canvasGraphicsWidget, &SkeletonGraphicsWidget::addSelectNode);
-    connect(m_document, &Document::checkEdge, canvasGraphicsWidget, &SkeletonGraphicsWidget::addSelectEdge);
-    connect(m_document, &Document::pasteDone, canvasGraphicsWidget, &SkeletonGraphicsWidget::switchProfileOnRangeSelection);
-    connect(m_document, &Document::clearSelections, canvasGraphicsWidget, &SkeletonGraphicsWidget::clearRangeSelection);
-
-    connect(m_partManageWidget, &PartManageWidget::unselectAllOnCanvas, canvasGraphicsWidget, &SkeletonGraphicsWidget::unselectAll);
-    connect(m_partManageWidget, &PartManageWidget::selectPartOnCanvas, canvasGraphicsWidget, &SkeletonGraphicsWidget::addPartToSelection);
-
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::partComponentChecked, m_partManageWidget, &PartManageWidget::selectComponentByPartId);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::showComponentPropertyRequested, m_partManageWidget, &PartManageWidget::showComponentPropertyForParts);
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::showNodePropertyRequested, this, &DocumentWindow::showNodePropertyForNodes);
+    connect(m_document, &Document::editModeChanged, this, [this]() {
+        updateViewportToolbarState();
+        updateStatusBar();
+    });
+    connect(m_document, &Document::nodeRadiusChanged, this, [this](dust3d::Uuid) { updateStatusBar(); });
+    connect(m_document, &Document::nodeOriginChanged, this, [this](dust3d::Uuid) { updateStatusBar(); });
+    connect(m_document, &Document::nodeCutRotationChanged, this, [this](dust3d::Uuid) { updateStatusBar(); });
+    connect(m_document, &Document::cutFaceEditModeChanged, this, [this](bool enabled, dust3d::Uuid) {
+        if (m_workspaceStack)
+            m_workspaceStack->setCurrentIndex(enabled ? 1 : 0);
+        setActiveCanvasWidget(enabled ? m_cutFaceCanvasWidget : m_frontCanvasWidget);
+        updateCutFaceBanner();
+        updateStatusBar();
+    });
+    connect(m_document, &Document::partXmirrorStateChanged, this, [this](dust3d::Uuid) { updateCutFaceBanner(); });
+    connect(m_document, &Document::partCutFaceChanged, this, [this](dust3d::Uuid) { updateCutFaceBanner(); });
+    connect(m_document, &Document::componentNameChanged, this, [this](dust3d::Uuid) { updateCutFaceBanner(); });
+    setActiveCanvasWidget(m_frontCanvasWidget);
+    updateViewportToolbarState();
+    updateCutFaceBanner();
+    updateStatusBar();
 
     connect(m_document, &Document::skeletonChanged, m_document, &Document::generateMesh);
     connect(m_document, &Document::textureChanged, m_document, &Document::generateTexture);
@@ -908,20 +1145,11 @@ DocumentWindow::DocumentWindow()
     connect(m_document, &Document::resultMeshChanged, this, &DocumentWindow::updateRenderModel);
     connect(m_document, &Document::resultMeshChanged, this, &DocumentWindow::updateRenderWireframe);
 
-    connect(canvasGraphicsWidget, &SkeletonGraphicsWidget::cursorChanged, [=]() {
-        m_modelRenderWidget->setCursor(canvasGraphicsWidget->cursor());
-        containerWidget->setCursor(canvasGraphicsWidget->cursor());
-    });
-
     connect(m_document, &Document::skeletonChanged, this, &DocumentWindow::documentChanged);
     connect(m_document, &Document::textureChanged, this, &DocumentWindow::documentChanged);
     connect(m_document, &Document::turnaroundChanged, this, &DocumentWindow::documentChanged);
     connect(m_document, &Document::optionsChanged, this, &DocumentWindow::documentChanged);
     connect(m_document, &Document::rigTypeChanged, this, &DocumentWindow::documentChanged);
-
-    connect(m_modelRenderWidget, &ModelWidget::customContextMenuRequested, [=](const QPoint& pos) {
-        canvasGraphicsWidget->showContextMenu(canvasGraphicsWidget->mapFromGlobal(m_modelRenderWidget->mapToGlobal(pos)));
-    });
 
     connect(m_document, &Document::xlockStateChanged, this, &DocumentWindow::updateXlockButtonState);
     connect(m_document, &Document::ylockStateChanged, this, &DocumentWindow::updateYlockButtonState);
@@ -944,8 +1172,8 @@ DocumentWindow::DocumentWindow()
     timer->setInterval(250);
     connect(timer, &QTimer::timeout, [=] {
         QWidget* focusedWidget = QApplication::focusWidget();
-        if (nullptr == focusedWidget && isActiveWindow())
-            canvasGraphicsWidget->setFocus();
+        if (nullptr == focusedWidget && isActiveWindow() && nullptr != m_canvasGraphicsWidget)
+            m_canvasGraphicsWidget->setFocus();
     });
     timer->start();
 }
@@ -971,8 +1199,8 @@ void DocumentWindow::updateTurnaroundShortcutsOverlay()
     const bool hasLoadedTurnaround = !m_document->turnaround.isNull();
     const bool hasModelContent = !m_document->partMap.empty() || m_document->isCutFaceEditMode();
     m_turnaroundShortcutsOverlay->setVisible(false);
-    if (nullptr != m_canvasGraphicsWidget)
-        m_canvasGraphicsWidget->setCanvasAreaVisible(true);
+    for (SkeletonGraphicsWidget* canvas : m_allCanvasWidgets)
+        canvas->setCanvasAreaVisible(true);
 
     if (m_workflowReplayAction)
         m_workflowReplayAction->setEnabled(hasLoadedTurnaround || hasModelContent);
@@ -994,13 +1222,6 @@ void DocumentWindow::resizeEvent(QResizeEvent* event)
     QMainWindow::resizeEvent(event);
     if (m_turnaroundShortcutsOverlay && m_turnaroundShortcutsOverlay->isVisible())
         updateTurnaroundShortcutsOverlay();
-}
-
-void DocumentWindow::toggleRotation()
-{
-    if (nullptr == m_canvasGraphicsWidget)
-        return;
-    m_canvasGraphicsWidget->setRotated(!m_canvasGraphicsWidget->rotated());
 }
 
 DocumentWindow* DocumentWindow::createDocumentWindow(bool visible)
@@ -1213,7 +1434,6 @@ void DocumentWindow::showKeyboardShortcuts()
         { tr("Space"), tr("Show component property") },
         // View
         { tr("W"), tr("Toggle Wireframe") },
-        { tr("R"), tr("Toggle Rotation") },
         // Axis lock
         { tr("X"), tr("Lock X axis") },
         { tr("Y"), tr("Lock Y axis") },
@@ -1533,10 +1753,9 @@ void DocumentWindow::canvasOrigin(float* originX, float* originY, float* originZ
         *originZ = m_document->getOriginZ();
         return;
     }
-    float aspect = m_canvasGraphicsWidget->canvasAspectRatio();
-    *originX = aspect * 0.25f;
+    *originX = 0.5f;
     *originY = 0.5f;
-    *originZ = aspect * 0.75f;
+    *originZ = 1.5f;
     m_document->setOriginX(*originX);
     m_document->setOriginY(*originY);
     m_document->setOriginZ(*originZ);
@@ -2676,40 +2895,72 @@ QShortcut* DocumentWindow::createShortcut(QKeySequence key)
 }
 
 #define defineShortcut(keyVal, widget, funcName) \
-    QObject::connect(createShortcut(keyVal), &QShortcut::activated, widget, funcName)
+    QObject::connect(createShortcut(keyVal), &QShortcut::activated, this, [this]() { \
+        if (m_canvasGraphicsWidget) \
+            (m_canvasGraphicsWidget->*funcName)(); \
+    })
 
 void DocumentWindow::initializeToolShortcuts(SkeletonGraphicsWidget* graphicsWidget)
 {
-    defineShortcut(Qt::Key_A, graphicsWidget, &SkeletonGraphicsWidget::shortcutAddMode);
-    defineShortcut(Qt::Key_Z, graphicsWidget, &SkeletonGraphicsWidget::shortcutZlock);
-    defineShortcut(Qt::Key_Y, graphicsWidget, &SkeletonGraphicsWidget::shortcutYlock);
-    defineShortcut(Qt::Key_X, graphicsWidget, &SkeletonGraphicsWidget::shortcutXlock);
-    defineShortcut(Qt::Key_S, graphicsWidget, &SkeletonGraphicsWidget::shortcutSelectMode);
-    defineShortcut(Qt::Key_Space, graphicsWidget, &SkeletonGraphicsWidget::shortcutShowComponentProperty);
-    defineShortcut(Qt::Key_Escape, graphicsWidget, &SkeletonGraphicsWidget::shortcutEscape);
+    Q_UNUSED(graphicsWidget);
+    QObject::connect(createShortcut(Qt::Key_A), &QShortcut::activated, this, [this]() {
+        if (m_canvasGraphicsWidget)
+            m_canvasGraphicsWidget->shortcutAddMode();
+    });
+    QObject::connect(createShortcut(Qt::Key_Z), &QShortcut::activated, this, [this]() {
+        if (m_canvasGraphicsWidget)
+            m_canvasGraphicsWidget->shortcutZlock();
+    });
+    QObject::connect(createShortcut(Qt::Key_Y), &QShortcut::activated, this, [this]() {
+        if (m_canvasGraphicsWidget)
+            m_canvasGraphicsWidget->shortcutYlock();
+    });
+    QObject::connect(createShortcut(Qt::Key_X), &QShortcut::activated, this, [this]() {
+        if (m_canvasGraphicsWidget)
+            m_canvasGraphicsWidget->shortcutXlock();
+    });
+    QObject::connect(createShortcut(Qt::Key_S), &QShortcut::activated, this, [this]() {
+        if (m_canvasGraphicsWidget)
+            m_canvasGraphicsWidget->shortcutSelectMode();
+    });
+    QObject::connect(createShortcut(Qt::Key_Space), &QShortcut::activated, this, [this]() {
+        if (m_canvasGraphicsWidget)
+            m_canvasGraphicsWidget->shortcutShowComponentProperty();
+    });
+    QObject::connect(createShortcut(Qt::Key_Escape), &QShortcut::activated, this, [this]() {
+        if (m_canvasGraphicsWidget)
+            m_canvasGraphicsWidget->shortcutEscape();
+    });
 }
 
 void DocumentWindow::initializeCanvasShortcuts(SkeletonGraphicsWidget* graphicsWidget)
 {
-    defineShortcut(Qt::Key_Backspace, graphicsWidget, &SkeletonGraphicsWidget::shortcutDelete);
-    defineShortcut(Qt::ALT | Qt::Key_Minus, graphicsWidget, &SkeletonGraphicsWidget::shortcutZoomRenderedModelByMinus10);
-    defineShortcut(Qt::Key_Minus, graphicsWidget, &SkeletonGraphicsWidget::shortcutZoomSelectedByMinus1);
-    defineShortcut(Qt::ALT | Qt::Key_Equal, graphicsWidget, &SkeletonGraphicsWidget::shortcutZoomRenderedModelBy10);
-    defineShortcut(Qt::Key_Equal, graphicsWidget, &SkeletonGraphicsWidget::shortcutZoomSelectedBy1);
-    defineShortcut(Qt::Key_Comma, graphicsWidget, &SkeletonGraphicsWidget::shortcutRotateSelectedByMinus1);
-    defineShortcut(Qt::Key_Period, graphicsWidget, &SkeletonGraphicsWidget::shortcutRotateSelectedBy1);
-    defineShortcut(Qt::Key_Left, graphicsWidget, &SkeletonGraphicsWidget::shortcutMoveSelectedToLeft);
-    defineShortcut(Qt::Key_Right, graphicsWidget, &SkeletonGraphicsWidget::shortcutMoveSelectedToRight);
-    defineShortcut(Qt::Key_Up, graphicsWidget, &SkeletonGraphicsWidget::shortcutMoveSelectedToUp);
-    defineShortcut(Qt::Key_Down, graphicsWidget, &SkeletonGraphicsWidget::shortcutMoveSelectedToDown);
-    defineShortcut(Qt::Key_BracketLeft, graphicsWidget, &SkeletonGraphicsWidget::shortcutScaleSelectedByMinus1);
-    defineShortcut(Qt::Key_BracketRight, graphicsWidget, &SkeletonGraphicsWidget::shortcutScaleSelectedBy1);
-    defineShortcut(Qt::Key_E, graphicsWidget, &SkeletonGraphicsWidget::shortcutSwitchProfileOnSelected);
-    defineShortcut(Qt::Key_H, graphicsWidget, &SkeletonGraphicsWidget::shortcutShowOrHideSelectedPart);
-    defineShortcut(Qt::SHIFT | Qt::Key_H, graphicsWidget, &SkeletonGraphicsWidget::shortcutHideOtherParts);
-    defineShortcut(Qt::Key_J, graphicsWidget, &SkeletonGraphicsWidget::shortcutEnableOrDisableSelectedPart);
-    defineShortcut(Qt::Key_L, graphicsWidget, &SkeletonGraphicsWidget::shortcutLockOrUnlockSelectedPart);
-    defineShortcut(Qt::Key_F, graphicsWidget, &SkeletonGraphicsWidget::shortcutCheckPartComponent);
+    Q_UNUSED(graphicsWidget);
+    auto bindActive = [this](const QKeySequence& seq, void (SkeletonGraphicsWidget::*slot)()) {
+        QObject::connect(createShortcut(seq), &QShortcut::activated, this, [this, slot]() {
+            if (m_canvasGraphicsWidget)
+                (m_canvasGraphicsWidget->*slot)();
+        });
+    };
+    bindActive(Qt::Key_Backspace, &SkeletonGraphicsWidget::shortcutDelete);
+    bindActive(Qt::ALT | Qt::Key_Minus, &SkeletonGraphicsWidget::shortcutZoomRenderedModelByMinus10);
+    bindActive(Qt::Key_Minus, &SkeletonGraphicsWidget::shortcutZoomSelectedByMinus1);
+    bindActive(Qt::ALT | Qt::Key_Equal, &SkeletonGraphicsWidget::shortcutZoomRenderedModelBy10);
+    bindActive(Qt::Key_Equal, &SkeletonGraphicsWidget::shortcutZoomSelectedBy1);
+    bindActive(Qt::Key_Comma, &SkeletonGraphicsWidget::shortcutRotateSelectedByMinus1);
+    bindActive(Qt::Key_Period, &SkeletonGraphicsWidget::shortcutRotateSelectedBy1);
+    bindActive(Qt::Key_Left, &SkeletonGraphicsWidget::shortcutMoveSelectedToLeft);
+    bindActive(Qt::Key_Right, &SkeletonGraphicsWidget::shortcutMoveSelectedToRight);
+    bindActive(Qt::Key_Up, &SkeletonGraphicsWidget::shortcutMoveSelectedToUp);
+    bindActive(Qt::Key_Down, &SkeletonGraphicsWidget::shortcutMoveSelectedToDown);
+    bindActive(Qt::Key_BracketLeft, &SkeletonGraphicsWidget::shortcutScaleSelectedByMinus1);
+    bindActive(Qt::Key_BracketRight, &SkeletonGraphicsWidget::shortcutScaleSelectedBy1);
+    bindActive(Qt::Key_E, &SkeletonGraphicsWidget::shortcutSwitchProfileOnSelected);
+    bindActive(Qt::Key_H, &SkeletonGraphicsWidget::shortcutShowOrHideSelectedPart);
+    bindActive(Qt::SHIFT | Qt::Key_H, &SkeletonGraphicsWidget::shortcutHideOtherParts);
+    bindActive(Qt::Key_J, &SkeletonGraphicsWidget::shortcutEnableOrDisableSelectedPart);
+    bindActive(Qt::Key_L, &SkeletonGraphicsWidget::shortcutLockOrUnlockSelectedPart);
+    bindActive(Qt::Key_F, &SkeletonGraphicsWidget::shortcutCheckPartComponent);
 }
 
 void DocumentWindow::initializeShortcuts()
@@ -2717,22 +2968,29 @@ void DocumentWindow::initializeShortcuts()
     initializeToolShortcuts(m_canvasGraphicsWidget);
     initializeCanvasShortcuts(m_canvasGraphicsWidget);
 
-    defineShortcut(Qt::Key_M, m_canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutXmirrorOnOrOffSelectedPart);
-    defineShortcut(Qt::Key_B, m_canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutSubdivedOrNotSelectedPart);
-    defineShortcut(Qt::Key_U, m_canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutRoundEndOrNotSelectedPart);
-    defineShortcut(Qt::Key_C, m_canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutChamferedOrNotSelectedPart);
+    auto bindActive = [this](const QKeySequence& seq, void (SkeletonGraphicsWidget::*slot)()) {
+        QObject::connect(createShortcut(seq), &QShortcut::activated, this, [this, slot]() {
+            if (m_canvasGraphicsWidget)
+                (m_canvasGraphicsWidget->*slot)();
+        });
+    };
+
+    bindActive(Qt::Key_M, &SkeletonGraphicsWidget::shortcutXmirrorOnOrOffSelectedPart);
+    bindActive(Qt::Key_B, &SkeletonGraphicsWidget::shortcutSubdivedOrNotSelectedPart);
+    bindActive(Qt::Key_U, &SkeletonGraphicsWidget::shortcutRoundEndOrNotSelectedPart);
+    bindActive(Qt::Key_C, &SkeletonGraphicsWidget::shortcutChamferedOrNotSelectedPart);
 
     // Edit menu commands: QShortcut owns the key binding so shortcuts are
     // always active regardless of the QAction's enabled state (which is
     // managed separately in the aboutToShow handler for menu appearance only).
-    defineShortcut(QKeySequence::Undo, m_canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutUndo);
-    defineShortcut(QKeySequence::Redo, m_canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutRedo);
-    defineShortcut(QKeySequence(Qt::CTRL | Qt::Key_Y), m_canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutRedo);
-    defineShortcut(QKeySequence::Cut, m_canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutCut);
-    defineShortcut(QKeySequence::Copy, m_canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutCopy);
-    defineShortcut(QKeySequence::Paste, m_canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutPaste);
-    defineShortcut(QKeySequence::Delete, m_canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutDelete);
-    defineShortcut(QKeySequence::SelectAll, m_canvasGraphicsWidget, &SkeletonGraphicsWidget::shortcutSelectAll);
+    bindActive(QKeySequence::Undo, &SkeletonGraphicsWidget::shortcutUndo);
+    bindActive(QKeySequence::Redo, &SkeletonGraphicsWidget::shortcutRedo);
+    bindActive(QKeySequence(Qt::CTRL | Qt::Key_Y), &SkeletonGraphicsWidget::shortcutRedo);
+    bindActive(QKeySequence::Cut, &SkeletonGraphicsWidget::shortcutCut);
+    bindActive(QKeySequence::Copy, &SkeletonGraphicsWidget::shortcutCopy);
+    bindActive(QKeySequence::Paste, &SkeletonGraphicsWidget::shortcutPaste);
+    bindActive(QKeySequence::Delete, &SkeletonGraphicsWidget::shortcutDelete);
+    bindActive(QKeySequence::SelectAll, &SkeletonGraphicsWidget::shortcutSelectAll);
 }
 
 void DocumentWindow::openRecentFile()
@@ -2805,9 +3063,17 @@ void DocumentWindow::forceUpdateRenderModel()
         m_currentUpdatedMeshId = m_document->resultTextureMeshId();
         m_currentTextureImageUpdateVersion = m_document->resultTextureImageUpdateVersion();
     }
+    if (nullptr != mesh) {
+        m_lastMeshVertexCount = mesh->vertices().size();
+        m_lastMeshFaceCount = mesh->faces().size();
+    } else {
+        m_lastMeshVertexCount = 0;
+        m_lastMeshFaceCount = 0;
+    }
     if (m_modelRemoveColor && mesh)
         mesh->removeColor();
     m_modelRenderWidget->updateMesh(mesh);
+    updateStatusBar();
 }
 
 void DocumentWindow::updateRenderModel()
@@ -2857,7 +3123,8 @@ void DocumentWindow::onBonesDockerVisibilityChanged(bool visible)
         m_document->setZlockState(true);
         m_document->setRadiusLockState(true);
 
-        m_canvasGraphicsWidget->setNodeSelectionEnabled(false);
+        for (SkeletonGraphicsWidget* canvas : m_allCanvasWidgets)
+            canvas->setNodeSelectionEnabled(false);
         m_boneManageWidget->setShortcutsEnabled(true);
     } else {
         // Bones docker became inactive - restore previous lock states
@@ -2866,7 +3133,8 @@ void DocumentWindow::onBonesDockerVisibilityChanged(bool visible)
         m_document->setZlockState(m_savedZlockState);
         m_document->setRadiusLockState(m_savedRadiusLockState);
 
-        m_canvasGraphicsWidget->setNodeSelectionEnabled(true);
+        for (SkeletonGraphicsWidget* canvas : m_allCanvasWidgets)
+            canvas->setNodeSelectionEnabled(true);
         m_boneManageWidget->setShortcutsEnabled(false);
     }
 }
@@ -2892,15 +3160,149 @@ void DocumentWindow::onCutFacesDockerVisibilityChanged(bool visible)
 
 void DocumentWindow::showNodePropertyForNodes(const std::vector<dust3d::Uuid>& nodeIds, const QPoint& globalPos)
 {
+    Q_UNUSED(globalPos);
     if (nodeIds.empty())
         return;
 
-    auto* propertyWidget = new NodePropertyWidget(m_document, nodeIds);
+    m_inspectorWidget->setSelectedNodes(nodeIds);
+    m_inspectorDocker->show();
+    m_inspectorDocker->raise();
+}
 
-    m_nodePropertyMenu.reset(new QMenu(this));
-    QWidgetAction* widgetAction = new QWidgetAction(m_nodePropertyMenu.get());
-    widgetAction->setDefaultWidget(propertyWidget);
-    m_nodePropertyMenu->addAction(widgetAction);
+void DocumentWindow::setActiveCanvasWidget(SkeletonGraphicsWidget* widget)
+{
+    if (nullptr == widget)
+        return;
+    m_canvasGraphicsWidget = widget;
+    for (const auto& entry : m_viewportFrames) {
+        bool isActive = (entry.first == widget);
+        entry.second->setStyleSheet(isActive
+                ? "QFrame#viewportFrame { background: #1e1e1e; border: 1px solid #fc6621; }"
+                : "QFrame#viewportFrame { background: #1e1e1e; border: 1px solid #383838; }");
+    }
+    if (m_boneManageWidget)
+        m_boneManageWidget->setSkeletonGraphicsWidget(widget);
+    updateStatusBar();
+}
 
-    m_nodePropertyMenu->popup(globalPos);
+void DocumentWindow::syncSelectionFrom(SkeletonGraphicsWidget* source)
+{
+    if (nullptr == source || m_syncingSelection)
+        return;
+    m_syncingSelection = true;
+    std::set<dust3d::Uuid> nodeIds;
+    std::set<dust3d::Uuid> edgeIds;
+    source->readSkeletonNodeAndEdgeIdSetFromRangeSelection(&nodeIds, &edgeIds);
+    for (SkeletonGraphicsWidget* canvas : m_allCanvasWidgets) {
+        if (canvas != source)
+            canvas->setSelectionIds(nodeIds, edgeIds);
+    }
+    m_syncingSelection = false;
+}
+
+void DocumentWindow::updateViewportToolbarState()
+{
+    if (nullptr == m_document)
+        return;
+    bool isAdd = (Document::EditMode::Add == m_document->editMode);
+    if (m_toolbarAddButton) {
+        QSignalBlocker b(m_toolbarAddButton);
+        m_toolbarAddButton->setChecked(isAdd);
+    }
+    if (m_toolbarSelectButton) {
+        QSignalBlocker b(m_toolbarSelectButton);
+        m_toolbarSelectButton->setChecked(Document::EditMode::Select == m_document->editMode);
+    }
+    if (m_toolbarWireframeButton && m_modelRenderWidget) {
+        QSignalBlocker b(m_toolbarWireframeButton);
+        m_toolbarWireframeButton->setChecked(m_modelRenderWidget->isWireframeVisible());
+    }
+    if (m_toolbarColorButton) {
+        QSignalBlocker b(m_toolbarColorButton);
+        m_toolbarColorButton->setChecked(!m_modelRemoveColor);
+    }
+}
+
+void DocumentWindow::updateCutFaceBanner()
+{
+    if (nullptr == m_cutFaceBanner || nullptr == m_document)
+        return;
+    if (!m_document->isCutFaceEditMode() || m_document->editingCutFacePartId().isNull()) {
+        m_cutFaceBanner->hide();
+        return;
+    }
+    const Document::Part* part = m_document->findPart(m_document->editingCutFacePartId());
+    if (nullptr == part) {
+        m_cutFaceBanner->hide();
+        return;
+    }
+    const Document::Component* comp = m_document->findComponent(part->componentId);
+    QString name = (nullptr != comp && !comp->name.trimmed().isEmpty()) ? comp->name : part->name;
+    if (name.trimmed().isEmpty())
+        name = tr("Cut Face");
+    if (m_cutFaceBannerLabel)
+        m_cutFaceBannerLabel->setText(tr("Editing Cut Face: %1").arg(name));
+    if (m_cutFaceBannerMirrorCheck) {
+        QSignalBlocker b(m_cutFaceBannerMirrorCheck);
+        m_cutFaceBannerMirrorCheck->setChecked(part->xMirrored);
+    }
+    if (m_cutFaceBannerPreserveCenterCheck) {
+        QSignalBlocker b(m_cutFaceBannerPreserveCenterCheck);
+        m_cutFaceBannerPreserveCenterCheck->setChecked(part->cutFacePreserveCenter);
+    }
+    m_cutFaceBanner->show();
+}
+
+void DocumentWindow::updateStatusBar()
+{
+    if (nullptr == m_document || nullptr == m_statusSelectionLabel || nullptr == m_statusMeshLabel)
+        return;
+
+    QString viewportName = tr("Front (XY)");
+    if (m_canvasGraphicsWidget == m_sideCanvasWidget)
+        viewportName = tr("Side (ZY)");
+    else if (m_canvasGraphicsWidget == m_topCanvasWidget)
+        viewportName = tr("Top (XZ)");
+    else if (m_canvasGraphicsWidget == m_cutFaceCanvasWidget)
+        viewportName = tr("Cut Face");
+
+    QString modeText;
+    if (m_document->isCutFaceEditMode()) {
+        modeText = tr("Cut Face Workspace");
+    } else if (Document::EditMode::Add == m_document->editMode) {
+        modeText = tr("Mode: Add (%1)").arg(viewportName);
+    } else {
+        modeText = tr("Mode: Select (%1)").arg(viewportName);
+    }
+
+    std::set<dust3d::Uuid> nodeIds;
+    if (m_canvasGraphicsWidget)
+        m_canvasGraphicsWidget->readSkeletonNodeAndEdgeIdSetFromRangeSelection(&nodeIds);
+
+    QString selectionText;
+    if (nodeIds.size() == 1) {
+        const Document::Node* node = m_document->findNode(*nodeIds.begin());
+        if (nullptr != node) {
+            selectionText = tr("Node R:%1  Rot:%2°  Scale:(%3, %4)  |  Wheel:Radius  Shift+Wheel:Rotate")
+                                .arg(node->radius, 0, 'f', 3)
+                                .arg(qRound(node->cutRotation * 180.0f))
+                                .arg(node->deformWidth, 0, 'f', 2)
+                                .arg(node->deformThickness, 0, 'f', 2);
+        }
+    } else if (!nodeIds.empty()) {
+        selectionText = tr("%1 nodes selected  |  Wheel:Scale  Shift+Wheel:Rotate").arg(nodeIds.size());
+    } else {
+        selectionText = tr("Click a viewport to activate  |  Drag empty space to pan  |  Drag in 3D View: Orbit  |  W:Wireframe");
+    }
+
+    m_statusSelectionLabel->setText(modeText + "   |   " + selectionText);
+
+    QString statusTag = m_isLastMeshGenerationSucceed ? tr("OK") : tr("Mesh Warning");
+    m_statusMeshLabel->setText(tr("Verts: %1   Faces: %2   [%3]")
+                                   .arg(m_lastMeshVertexCount)
+                                   .arg(m_lastMeshFaceCount)
+                                   .arg(statusTag));
+    m_statusMeshLabel->setStyleSheet(m_isLastMeshGenerationSucceed
+            ? "QLabel { padding: 0 8px; color: #a8c4a8; }"
+            : "QLabel { padding: 0 8px; color: #fc8844; font-weight: 600; }");
 }

@@ -43,9 +43,10 @@ void Theme::initialize()
     darkPalette.setColor(QPalette::Base, Theme::black);
     darkPalette.setColor(QPalette::AlternateBase, Theme::altDarkBackground);
     darkPalette.setColor(QPalette::Text, Theme::white);
-    darkPalette.setColor(QPalette::Disabled, QPalette::Text, Theme::darkBackground);
+    darkPalette.setColor(QPalette::Disabled, QPalette::Text, QColor(0x78, 0x78, 0x78));
     darkPalette.setColor(QPalette::Button, Theme::altDarkBackground);
     darkPalette.setColor(QPalette::ButtonText, Theme::white);
+    darkPalette.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(0x78, 0x78, 0x78));
     darkPalette.setColor(QPalette::BrightText, Theme::red);
     darkPalette.setColor(QPalette::Link, Theme::link);
     darkPalette.setColor(QPalette::Highlight, Theme::red);
@@ -53,9 +54,9 @@ void Theme::initialize()
     QApplication::setPalette(darkPalette);
 
     QFont font;
-    font.setWeight(QFont::Light);
+    font.setWeight(QFont::Normal);
     font.setBold(false);
-    font.setPixelSize(12);
+    font.setPointSize(9);
     QApplication::setFont(font);
 
     QFontMetrics fontMetrics(QApplication::font());
@@ -73,14 +74,37 @@ void Theme::initialize()
     int checkboxRadius = std::max(3, Theme::toolIconFontSize / 4);
 
     QString globalStyle = QString(
-        "QPushButton:disabled { color: %1; }"
-        "QComboBox { qproperty-sizeAdjustPolicy: AdjustToContents; }"
-        "QComboBox QAbstractItemView { min-width: 12em; }"
-        "QCheckBox { spacing: 4px; }"
+        "QPushButton:disabled { color: #787878; }"
+        "QComboBox { qproperty-sizeAdjustPolicy: AdjustToContents; padding: 2px 6px; border: 1px solid #444444; border-radius: 3px; background: %2; }"
+        "QComboBox:hover { border-color: #666666; }"
+        "QComboBox QAbstractItemView { min-width: 12em; background: #2b2b2b; border: 1px solid #454545; selection-background-color: %6; }"
+        "QCheckBox { spacing: 5px; }"
         "QCheckBox::indicator { width: %4px; height: %4px; border: 1px solid %3; border-radius: %5px; background-color: %2; }"
         "QCheckBox::indicator:checked { border: 1px solid %6; background-color: %2; image: url(:/resources/checkmark.svg); }"
         "QProgressBar { max-height: 4px; }"
         "QFrame#separatorLine { background-color: %7; min-height: 1px; max-height: 1px; border: none; }"
+        "QDockWidget::title { background: #2d2d2d; padding: 5px 8px; border-bottom: 1px solid #3f3f3f; font-weight: 500; }"
+        "QGroupBox { border: 1px solid #3c3c3c; border-radius: 4px; margin-top: 8px; padding: 8px 6px 6px 6px; }"
+        "QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 8px; padding: 0 4px; color: #cfcfcf; }"
+        "QMenu { background-color: #2b2b2b; border: 1px solid #454545; padding: 4px 0; }"
+        "QMenu::item { padding: 5px 20px; }"
+        "QMenu::item:selected { background-color: #3e3e3e; color: #ffffff; }"
+        "QMenu::separator { height: 1px; background: #3e3e3e; margin: 4px 8px; }"
+        "QScrollBar:vertical { background: #222222; width: 8px; margin: 0; }"
+        "QScrollBar::handle:vertical { background: #555555; min-height: 24px; border-radius: 4px; }"
+        "QScrollBar::handle:vertical:hover { background: #777777; }"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+        "QScrollBar:horizontal { background: #222222; height: 8px; margin: 0; }"
+        "QScrollBar::handle:horizontal { background: #555555; min-width: 24px; border-radius: 4px; }"
+        "QScrollBar::handle:horizontal:hover { background: #777777; }"
+        "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }"
+        "QSplitter::handle { background: #3a3a3a; width: 3px; height: 3px; }"
+        "QSplitter::handle:hover { background: %6; }"
+        "QStatusBar { background: #202020; border-top: 1px solid #383838; color: #cccccc; }"
+        "QStatusBar::item { border: none; }"
+        "QToolButton { border: 1px solid transparent; border-radius: 3px; padding: 3px 6px; background: transparent; color: #dddddd; }"
+        "QToolButton:hover { background: #3d3d3d; }"
+        "QToolButton:checked { background: #3a2b25; border: 1px solid %6; color: #ffffff; }"
         "QTabBar::tab { padding: 6px 4px; border: none; background: %2; }"
         "QTabBar::tab:selected { border-left: 2px solid %6; }")
                               .arg(Theme::darkBackground.name())

@@ -27,12 +27,18 @@ class Document;
 class SkeletonGraphicsWidget;
 class PartManageWidget;
 class CutFaceManageWidget;
+class InspectorWidget;
 class BoneManageWidget;
 class AnimationManageWidget;
 class ToolbarButton;
 class SpinnableToolbarIcon;
 class ModelWidget;
 class TurnaroundOverlayWidget;
+class QCheckBox;
+class QFrame;
+class QSplitter;
+class QStackedWidget;
+class QToolButton;
 class QVBoxLayout;
 
 class DocumentWindow : public QMainWindow {
@@ -110,7 +116,6 @@ public slots:
     void exportFbxToFilename(const QString& filename, std::function<void(bool)> onFinished = nullptr);
     void exportGlbToFilename(const QString& filename, std::function<void(bool)> onFinished = nullptr);
     void exportModelAndWavs(const QString& directory, const QString& format);
-    void toggleRotation();
     void generateComponentPreviewImages();
     void componentPreviewImagesReady();
     void decorateComponentPreviewImages();
@@ -128,6 +133,11 @@ public slots:
     void onAnimationsDockerVisibilityChanged(bool visible);
     void onCutFacesDockerVisibilityChanged(bool visible);
     void showNodePropertyForNodes(const std::vector<dust3d::Uuid>& nodeIds, const QPoint& globalPos);
+    void setActiveCanvasWidget(SkeletonGraphicsWidget* widget);
+    void syncSelectionFrom(SkeletonGraphicsWidget* source);
+    void updateViewportToolbarState();
+    void updateCutFaceBanner();
+    void updateStatusBar();
     void showKeyboardShortcuts();
 
 private:
@@ -161,6 +171,12 @@ private:
     // Leave at once: windows away, exports under way finished, everything else dropped.
     static void quitNow();
     SkeletonGraphicsWidget* m_canvasGraphicsWidget = nullptr;
+    SkeletonGraphicsWidget* m_frontCanvasWidget = nullptr;
+    SkeletonGraphicsWidget* m_sideCanvasWidget = nullptr;
+    SkeletonGraphicsWidget* m_topCanvasWidget = nullptr;
+    SkeletonGraphicsWidget* m_cutFaceCanvasWidget = nullptr;
+    std::vector<SkeletonGraphicsWidget*> m_allCanvasWidgets;
+    std::map<SkeletonGraphicsWidget*, QFrame*> m_viewportFrames;
     GraphicsContainerWidget* m_graphicsContainerWidget = nullptr;
     TurnaroundOverlayWidget* m_turnaroundShortcutsOverlay = nullptr;
     QWidget* m_turnaroundRecentFilesContainer = nullptr;
@@ -196,12 +212,12 @@ private:
 
     QMenu* m_viewMenu = nullptr;
     QAction* m_toggleWireframeAction = nullptr;
-    QAction* m_toggleRotationAction = nullptr;
     QAction* m_toggleColorAction = nullptr;
     bool m_modelRemoveColor = false;
 
     QMenu* m_windowMenu = nullptr;
     QAction* m_showPartsListAction = nullptr;
+    QAction* m_showPropertiesAction = nullptr;
     QAction* m_showCutFacesListAction = nullptr;
     QAction* m_showBonesListAction = nullptr;
     QAction* m_showAnimationsListAction = nullptr;
@@ -234,11 +250,35 @@ private:
 
     PartManageWidget* m_partManageWidget = nullptr;
     CutFaceManageWidget* m_cutFaceManageWidget = nullptr;
+    InspectorWidget* m_inspectorWidget = nullptr;
     BoneManageWidget* m_boneManageWidget = nullptr;
     AnimationManageWidget* m_animationManageWidget = nullptr;
+    QDockWidget* m_partsDocker = nullptr;
+    QDockWidget* m_inspectorDocker = nullptr;
     QDockWidget* m_cutFacesDocker = nullptr;
     QDockWidget* m_bonesDocker = nullptr;
     QDockWidget* m_animationsDocker = nullptr;
+
+    QStackedWidget* m_workspaceStack = nullptr;
+    QSplitter* m_quadVerticalSplitter = nullptr;
+    QSplitter* m_topRowSplitter = nullptr;
+    QSplitter* m_bottomRowSplitter = nullptr;
+    QToolButton* m_toolbarAddButton = nullptr;
+    QToolButton* m_toolbarSelectButton = nullptr;
+    QToolButton* m_toolbarWireframeButton = nullptr;
+    QToolButton* m_toolbarColorButton = nullptr;
+    bool m_syncingSelection = false;
+    bool m_syncingSplitters = false;
+
+    QWidget* m_cutFaceBanner = nullptr;
+    QLabel* m_cutFaceBannerLabel = nullptr;
+    QCheckBox* m_cutFaceBannerMirrorCheck = nullptr;
+    QCheckBox* m_cutFaceBannerPreserveCenterCheck = nullptr;
+
+    QLabel* m_statusSelectionLabel = nullptr;
+    QLabel* m_statusMeshLabel = nullptr;
+    size_t m_lastMeshVertexCount = 0;
+    size_t m_lastMeshFaceCount = 0;
 
     bool m_savedXlockState = false;
     bool m_savedYlockState = false;
