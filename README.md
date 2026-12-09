@@ -1,4 +1,5 @@
-# Dust3D
+# Dust3D, Marmota's edition
+> This is a fork of huxingyi/dust3d, adding new features to fit my own needs and might be helpful to others.
 
 Dust3D is a cross-platform 3D modeling software that makes it easy to create 3D models for video games, 3D printing, and more. It features built-in rigging, procedural animation and UV unwrapping, with export to GLB and FBX formats.
 
@@ -65,7 +66,7 @@ git clone https://github.com/huxingyi/dust3d.git
 8. Drag the Artifacts to binaries: `Dust3D-win32-x86_64.zip`, `Dust3D-x86_64.AppImage`, `Dust3D.dmg`
 9. Publish release
 
-## Marmot's change
+## Marmota's change
 
 This fork extends Dust3D's tube-and-cut-face low-poly workflow with modeling, mesh generation, viewport, and UI improvements:
 
