@@ -9,7 +9,8 @@ FloatNumberWidget::FloatNumberWidget(QWidget* parent, bool singleLine)
 {
     m_slider = new QSlider(Qt::Horizontal, this);
     m_slider->setRange(0, 100);
-    m_slider->setFixedWidth(Theme::sidebarPreferredWidth * 0.6);
+    m_slider->setMinimumWidth(60);
+    m_slider->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
     m_label = new QLabel(this);
     m_label->setAlignment(Qt::AlignLeft);
@@ -24,7 +25,7 @@ FloatNumberWidget::FloatNumberWidget(QWidget* parent, bool singleLine)
     if (singleLine) {
         layout = new QHBoxLayout(this);
         layout->setContentsMargins(2, 2, 2, 2);
-        layout->addWidget(m_slider);
+        layout->addWidget(m_slider, 1);
         layout->addWidget(m_label);
     } else {
         layout = new QVBoxLayout(this);

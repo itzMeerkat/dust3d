@@ -56,7 +56,9 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
     if (!combineModes.empty()) {
         int startIndex = (1 == combineModes.size()) ? 0 : 1;
         combineModeSelectBox = new QComboBox;
-        combineModeSelectBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        combineModeSelectBox->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        combineModeSelectBox->setMinimumContentsLength(6);
+        combineModeSelectBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         if (0 != startIndex)
             combineModeSelectBox->addItem(tr("Not Change"));
         for (size_t i = 0; i < (size_t)dust3d::CombineMode::Count; ++i) {
@@ -95,12 +97,13 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
     topLayout->addStretch();
     if (nullptr != combineModeSelectBox && !(nullptr != m_part && dust3d::PartTarget::CutFace == m_part->target))
         topLayout->addWidget(combineModeSelectBox);
-    topLayout->setSizeConstraint(QLayout::SetFixedSize);
 
     QGroupBox* partRoleGroupBox = nullptr;
     if (nullptr != m_part) {
         QComboBox* partRoleComboBox = new QComboBox;
-        partRoleComboBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        partRoleComboBox->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        partRoleComboBox->setMinimumContentsLength(6);
+        partRoleComboBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         partRoleComboBox->addItem(tr("Model"), static_cast<int>(dust3d::PartTarget::Model));
         partRoleComboBox->addItem(tr("Cut Face"), static_cast<int>(dust3d::PartTarget::CutFace));
         partRoleComboBox->addItem(tr("Stitching Line"), static_cast<int>(dust3d::PartTarget::StitchingLine));
@@ -225,9 +228,9 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
         QHBoxLayout* thicknessLayout = new QHBoxLayout;
         QHBoxLayout* widthLayout = new QHBoxLayout;
         thicknessLayout->addWidget(thicknessEraser);
-        thicknessLayout->addWidget(thicknessWidget);
+        thicknessLayout->addWidget(thicknessWidget, 1);
         widthLayout->addWidget(widthEraser);
-        widthLayout->addWidget(widthWidget);
+        widthLayout->addWidget(widthWidget, 1);
 
         QCheckBox* deformUnifyStateBox = new QCheckBox();
         Theme::initCheckbox(deformUnifyStateBox);
@@ -278,7 +281,8 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
                 m_cutFaceList.push_back(cutFaceString);
                 dust3d::CutFace cutFace = dust3d::CutFaceFromString(cutFaceString.toUtf8().constData());
                 QPushButton* button = new QPushButton;
-                button->setIconSize(QSize(Theme::toolIconSize * 0.75, Theme::toolIconSize * 0.75));
+                Theme::initIconButton(button);
+                button->setIconSize(QSize(Theme::toolIconSize * 0.72, Theme::toolIconSize * 0.72));
                 button->setIcon(QIcon(QPixmap::fromImage(*cutFacePreviewImage(cutFace))));
                 connect(button, &QPushButton::clicked, [=]() {
                     updateCutFaceButtonState(presetIndex);
@@ -386,7 +390,7 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
 
         QHBoxLayout* rotationLayout = new QHBoxLayout;
         rotationLayout->addWidget(rotationEraser);
-        rotationLayout->addWidget(rotationWidget);
+        rotationLayout->addWidget(rotationWidget, 1);
         rotationLayout->addWidget(rotationMinus5Button);
         rotationLayout->addWidget(rotation5Button);
 
@@ -663,7 +667,9 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
             emit groupOperationAdded();
         };
         QComboBox* ornamentComboBox = new QComboBox;
-        ornamentComboBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        ornamentComboBox->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        ornamentComboBox->setMinimumContentsLength(6);
+        ornamentComboBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         ornamentComboBox->setToolTip(tr("Decoration worked into the surface: knotwork (engraved armour, embroidery),\n"
                                         "a braid along the part (belts, straps, trim) or quilted diamonds (padded cloth, tooled leather).\n"
                                         "It follows the part's own surface and is baked into the colour and normal textures"));
@@ -791,7 +797,8 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
     QGroupBox* colorImageGroupBox = nullptr;
     if (!m_componentIds.empty() && !(nullptr != m_part && (dust3d::PartTarget::ImportedModel == m_part->target || dust3d::PartTarget::CutFace == m_part->target))) {
         ImagePreviewWidget* colorImagePreviewWidget = new ImagePreviewWidget;
-        colorImagePreviewWidget->setFixedSize(Theme::partPreviewImageSize * 2, Theme::partPreviewImageSize * 2);
+        int colorPreviewSide = std::min(Theme::partPreviewImageSize * 2, 160);
+        colorImagePreviewWidget->setFixedSize(colorPreviewSide, colorPreviewSide);
         auto colorImageId = lastColorImageId();
         const QImage* colorImage = nullptr;
         if (!colorImageId.isNull())
@@ -996,7 +1003,9 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
     if (!m_componentIds.empty() && nullptr == m_part && hasGroupsOnly()) {
         // The wrap modifier: one surface wrapped around everything the group generates.
         QComboBox* wrapModeComboBox = new QComboBox;
-        wrapModeComboBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        wrapModeComboBox->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        wrapModeComboBox->setMinimumContentsLength(6);
+        wrapModeComboBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         wrapModeComboBox->addItem(tr("None"), QString());
         wrapModeComboBox->addItem(tr("Creature Skin"), QString("Skin"));
         wrapModeComboBox->addItem(tr("Cloth"), QString("Cloth"));
@@ -1064,7 +1073,9 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
 
         // Weights From: a garment can take its skin weights from the body it is worn over
         QComboBox* bindToComboBox = new QComboBox;
-        bindToComboBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        bindToComboBox->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        bindToComboBox->setMinimumContentsLength(6);
+        bindToComboBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         bindToComboBox->setToolTip(tr("Where the skin weights come from.\n"
                                       "Pick the body a garment is worn over: both then bend alike and the body stays inside."));
         bindToComboBox->addItem(tr("Weights: Own Children"), QString());
@@ -1116,7 +1127,9 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
 
         // Animal skin pattern, painted into the texture from the 3D surface (no seams)
         QComboBox* patternComboBox = new QComboBox;
-        patternComboBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        patternComboBox->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        patternComboBox->setMinimumContentsLength(6);
+        patternComboBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         patternComboBox->setToolTip(tr("An animal coat painted into the texture: spots (cheetah), rosettes (leopard),\n"
                                        "stripes (tiger, zebra), patches (giraffe) or mottled (frog, camouflage)."));
         patternComboBox->addItem(tr("Pattern: None"), QString());
@@ -1343,13 +1356,12 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
 
         QHBoxLayout* importedModelRotationLayout = new QHBoxLayout;
         importedModelRotationLayout->addWidget(importedModelRotationEraser);
-        importedModelRotationLayout->addWidget(importedModelRotationWidget);
+        importedModelRotationLayout->addWidget(importedModelRotationWidget, 1);
 
         QVBoxLayout* importedModelLayout = new QVBoxLayout;
-        QHBoxLayout* importedModelButtonsLayout = new QHBoxLayout;
+        FlowLayout* importedModelButtonsLayout = new FlowLayout(nullptr, 0, 6, 4);
         importedModelButtonsLayout->addWidget(importGlbButton);
         importedModelButtonsLayout->addWidget(humanHeadButton);
-        importedModelButtonsLayout->addStretch();
         importedModelLayout->addLayout(importedModelButtonsLayout);
         importedModelLayout->addLayout(importedModelRotationLayout);
         importedModelGroupBox = new QGroupBox(tr("Imported Model"));
@@ -1385,7 +1397,6 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
         mainLayout->addWidget(stitchingLoopGroupBox);
     if (nullptr != wrapGroupBox)
         mainLayout->addWidget(wrapGroupBox);
-    mainLayout->setSizeConstraint(QLayout::SetFixedSize);
 
     connect(this, &ComponentPropertyWidget::setComponentColorState, m_document, &Document::setComponentColorState);
     connect(this, &ComponentPropertyWidget::endColorPicking, m_document, &Document::enableBackgroundBlur);
@@ -1428,7 +1439,7 @@ ComponentPropertyWidget::ComponentPropertyWidget(Document* document,
 
     setLayout(mainLayout);
 
-    setFixedSize(minimumSizeHint());
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
 }
 
 void ComponentPropertyWidget::updateCutFaceButtonState(size_t index)

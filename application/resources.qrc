@@ -64,5 +64,6 @@
         <file>resources/preview_model_second.xml</file>
         <file>resources/preview_model_third.xml</file>
         <file>resources/preview_model_fourth.xml</file>
+        <file>translations/dust3d_zh_CN.qm</file>
     </qresource>
 </RCC>

@@ -1,6 +1,7 @@
 #include "animation_manage_widget.h"
 #include "animation_parameter_table.h"
 #include "document.h"
+#include "flow_layout.h"
 #include "monochrome_mesh.h"
 #include "theme.h"
 #include "toolbar_button.h"
@@ -26,6 +27,7 @@
 #include <QListWidgetItem>
 #include <QPalette>
 #include <QScrollArea>
+#include <QScroller>
 #include <QVBoxLayout>
 #include <algorithm>
 
@@ -39,7 +41,7 @@ AnimationManageWidget::AnimationManageWidget(Document* document, QWidget* parent
     mainLayout->setSpacing(5);
     mainLayout->setContentsMargins(5, 5, 5, 5);
 
-    m_modelWidget->setMinimumHeight(280);
+    m_modelWidget->setMinimumHeight(150);
     m_modelWidget->enableZoom(true);
     m_modelWidget->enableMove(true);
     m_modelWidget->setMoveAndZoomByWindow(false);
@@ -62,17 +64,19 @@ void AnimationManageWidget::createParameterWidgets()
         return;
 
     m_animationListWidget = new QListWidget;
-    m_animationListWidget->setMaximumHeight(120);
+    m_animationListWidget->setMaximumHeight(100);
+    m_animationListWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    QScroller::grabGesture(m_animationListWidget->viewport(), QScroller::TouchGesture);
     topLayout->addWidget(m_animationListWidget);
     connect(m_animationListWidget, &QListWidget::itemSelectionChanged, this, &AnimationManageWidget::onAnimationListSelectionChanged);
 
     QHBoxLayout* animationLayout = new QHBoxLayout;
-    animationLayout->setSpacing(0);
+    animationLayout->setSpacing(4);
     animationLayout->setContentsMargins(0, 0, 0, 0);
     m_animationNameCombo = new QComboBox;
-    m_animationNameCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    m_animationNameCombo->setMinimumContentsLength(8);
-    m_animationNameCombo->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    m_animationNameCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_animationNameCombo->setMinimumContentsLength(6);
+    m_animationNameCombo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     m_addAnimationButton = new ToolbarButton(":/resources/toolbar_add.svg");
     m_addAnimationButton->setToolTip(tr("Add new animation"));
     m_deleteAnimationButton = new QPushButton();
@@ -86,9 +90,8 @@ void AnimationManageWidget::createParameterWidgets()
     m_deleteAnimationButton->setEnabled(false);
     m_duplicateAnimationButton->setEnabled(false);
 
-    animationLayout->addWidget(m_animationNameCombo);
+    animationLayout->addWidget(m_animationNameCombo, 1);
     animationLayout->addWidget(m_addAnimationButton);
-    animationLayout->addStretch();
     animationLayout->addWidget(m_deleteAnimationButton);
     animationLayout->addWidget(m_duplicateAnimationButton);
     topLayout->addLayout(animationLayout);
@@ -101,38 +104,36 @@ void AnimationManageWidget::createParameterWidgets()
     groupBoxLayout->addWidget(m_modelWidget);
 
     // Preview-specific options (not animation parameters)
-    m_hideBonesCheck = new QCheckBox("Bones");
+    m_hideBonesCheck = new QCheckBox(tr("Bones"));
     m_hideBonesCheck->setChecked(false);
-    m_hidePartsCheck = new QCheckBox("Model");
+    m_hidePartsCheck = new QCheckBox(tr("Model"));
     m_hidePartsCheck->setChecked(true);
-    m_hideWeightsCheck = new QCheckBox("Weights");
-    m_hideWeightsCheck->setToolTip("Weights show when a bone is selected, unless they have no effect");
+    m_hideWeightsCheck = new QCheckBox(tr("Weights"));
+    m_hideWeightsCheck->setToolTip(tr("Weights show when a bone is selected, unless they have no effect"));
     m_hideWeightsCheck->setChecked(false);
-    m_wireframeCheck = new QCheckBox("Wireframe");
+    m_wireframeCheck = new QCheckBox(tr("Wireframe"));
     m_wireframeCheck->setChecked(false);
 
     QWidget* previewOptionWidget = new QWidget;
-    QHBoxLayout* previewOptionLayout = new QHBoxLayout(previewOptionWidget);
-    previewOptionLayout->setContentsMargins(0, 0, 0, 0);
+    FlowLayout* previewOptionLayout = new FlowLayout(previewOptionWidget, 0, 6, 4);
     previewOptionLayout->addWidget(m_hideBonesCheck);
     previewOptionLayout->addWidget(m_hidePartsCheck);
     previewOptionLayout->addWidget(m_hideWeightsCheck);
     previewOptionLayout->addWidget(m_wireframeCheck);
-    previewOptionLayout->addStretch();
     groupBoxLayout->addWidget(previewOptionWidget);
 
     // Sound controls
     QWidget* soundOptionWidget = new QWidget;
-    QHBoxLayout* soundOptionLayout = new QHBoxLayout(soundOptionWidget);
-    soundOptionLayout->setContentsMargins(0, 0, 0, 0);
+    FlowLayout* soundOptionLayout = new FlowLayout(soundOptionWidget, 0, 6, 4);
 
-    m_playSoundCheck = new QCheckBox("Play Sound");
+    m_playSoundCheck = new QCheckBox(tr("Play Sound"));
     m_playSoundCheck->setChecked(false);
     m_playSoundCheck->setToolTip(tr("Play procedural sound effects with animation preview"));
     soundOptionLayout->addWidget(m_playSoundCheck);
 
     m_surfaceMaterialCombo = new QComboBox;
-    m_surfaceMaterialCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    m_surfaceMaterialCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_surfaceMaterialCombo->setMinimumContentsLength(6);
     m_surfaceMaterialCombo->addItem("Stone");
     m_surfaceMaterialCombo->addItem("Wood");
     m_surfaceMaterialCombo->addItem("Sand");
@@ -149,7 +150,6 @@ void AnimationManageWidget::createParameterWidgets()
     m_exportAudioButton->setEnabled(false);
     soundOptionLayout->addWidget(m_exportAudioButton);
 
-    soundOptionLayout->addStretch();
     groupBoxLayout->addWidget(soundOptionWidget);
 
     // Preview timeline slider
@@ -160,9 +160,9 @@ void AnimationManageWidget::createParameterWidgets()
     m_animationFrameSlider->setToolTip(tr("Drag to scrub animation frames"));
 
     m_playPauseButton = new QPushButton;
+    Theme::initIconButton(m_playPauseButton);
     m_playPauseButton->setIcon(Theme::awesome()->icon(fa::play));
     m_playPauseButton->setToolTip(tr("Play/Pause animation"));
-    m_playPauseButton->setFixedSize(Theme::toolIconSize, Theme::toolIconSize);
     m_playPauseButton->setEnabled(false);
 
     QWidget* frameSliderWidget = new QWidget;
@@ -209,8 +209,11 @@ void AnimationManageWidget::createParameterWidgets()
     QWidget* scrollAreaWidget = new QWidget;
     scrollAreaWidget->setLayout(parameterLayout);
     QScrollArea* parameterScrollArea = new QScrollArea;
+    parameterScrollArea->setFrameShape(QFrame::NoFrame);
+    parameterScrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     parameterScrollArea->setWidget(scrollAreaWidget);
     parameterScrollArea->setWidgetResizable(true);
+    QScroller::grabGesture(parameterScrollArea->viewport(), QScroller::TouchGesture);
     groupBoxLayout->addWidget(parameterScrollArea, 1);
 
     topLayout->addWidget(m_parametersGroupBox, 1);

@@ -4,10 +4,12 @@
 #include "component_preview_grid_widget.h"
 #include "component_property_widget.h"
 #include "document.h"
+#include "flow_layout.h"
 #include "theme.h"
 #include <QFile>
 #include <QHeaderView>
 #include <QMenu>
+#include <QScroller>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QTreeWidget>
@@ -23,9 +25,7 @@ PartManageWidget::PartManageWidget(Document* document, QWidget* parent)
 {
     setContextMenuPolicy(Qt::CustomContextMenu);
 
-    QHBoxLayout* toolsLayout = new QHBoxLayout;
-    toolsLayout->setSpacing(0);
-    toolsLayout->setContentsMargins(0, 0, 0, 0);
+    FlowLayout* toolsLayout = new FlowLayout(nullptr, 4, 4, 4);
 
     setStyleSheet("QPushButton:disabled {border: 0; color: " + Theme::gray.name() + "}");
 
@@ -55,7 +55,6 @@ PartManageWidget::PartManageWidget(Document* document, QWidget* parent)
     toolsLayout->addWidget(m_unlockButton);
     toolsLayout->addWidget(m_unlinkButton);
     toolsLayout->addWidget(m_linkButton);
-    toolsLayout->addStretch();
 
     QWidget* toolsWidget = new QWidget();
     toolsWidget->setObjectName("tools");
@@ -84,9 +83,11 @@ PartManageWidget::PartManageWidget(Document* document, QWidget* parent)
     m_outlinerTreeWidget->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_outlinerTreeWidget->header()->setSectionResizeMode(1, QHeaderView::Fixed);
     m_outlinerTreeWidget->header()->setSectionResizeMode(2, QHeaderView::Fixed);
-    m_outlinerTreeWidget->setColumnWidth(1, 26);
-    m_outlinerTreeWidget->setColumnWidth(2, 26);
-    m_outlinerTreeWidget->setStyleSheet("QTreeWidget { border: none; background: transparent; } QTreeWidget::item { padding: 2px 0; }");
+    m_outlinerTreeWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_outlinerTreeWidget->setColumnWidth(1, 32);
+    m_outlinerTreeWidget->setColumnWidth(2, 32);
+    m_outlinerTreeWidget->setStyleSheet("QTreeWidget { border: none; background: transparent; } QTreeWidget::item { padding: 4px 0; }");
+    QScroller::grabGesture(m_outlinerTreeWidget->viewport(), QScroller::TouchGesture);
 
     m_viewStack = new QStackedWidget;
     m_viewStack->addWidget(gridPage);
@@ -341,7 +342,8 @@ void PartManageWidget::reloadOutlinerTree()
             dust3d::Uuid partId = part->id;
             QPushButton* eyeBtn = new QPushButton(Theme::awesome()->icon(part->visible ? fa::eye : fa::eyeslash), "");
             eyeBtn->setFlat(true);
-            eyeBtn->setFixedSize(22, 20);
+            eyeBtn->setFixedSize(28, 28);
+            eyeBtn->setStyleSheet("QPushButton { padding: 0px; min-height: 0px; border: none; background: transparent; }");
             eyeBtn->setFocusPolicy(Qt::NoFocus);
             eyeBtn->setToolTip(part->visible ? tr("Hide Part") : tr("Show Part"));
             connect(eyeBtn, &QPushButton::clicked, this, [this, partId]() {
@@ -355,7 +357,8 @@ void PartManageWidget::reloadOutlinerTree()
 
             QPushButton* lockBtn = new QPushButton(Theme::awesome()->icon(part->locked ? fa::lock : fa::unlock), "");
             lockBtn->setFlat(true);
-            lockBtn->setFixedSize(22, 20);
+            lockBtn->setFixedSize(28, 28);
+            lockBtn->setStyleSheet("QPushButton { padding: 0px; min-height: 0px; border: none; background: transparent; }");
             lockBtn->setFocusPolicy(Qt::NoFocus);
             lockBtn->setToolTip(part->locked ? tr("Unlock Part") : tr("Lock Part"));
             connect(lockBtn, &QPushButton::clicked, this, [this, partId]() {

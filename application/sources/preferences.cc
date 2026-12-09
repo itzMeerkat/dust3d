@@ -30,6 +30,16 @@ void Preferences::setDocumentWindowSize(const QSize& size)
     m_settings.setValue("documentWindowSize", size);
 }
 
+QString Preferences::language() const
+{
+    return m_settings.value("language", QString()).toString();
+}
+
+void Preferences::setLanguage(const QString& language)
+{
+    m_settings.setValue("language", language);
+}
+
 QStringList Preferences::recentFileList() const
 {
     return m_settings.value("recentFileList").toStringList();
@@ -60,8 +70,11 @@ void Preferences::clearRecentFileList()
 void Preferences::reset()
 {
     auto files = m_settings.value("recentFileList").toStringList();
+    auto lang = m_settings.value("language").toString();
     m_settings.clear();
     m_settings.setValue("recentFileList", files);
+    if (!lang.isEmpty())
+        m_settings.setValue("language", lang);
 
     loadDefault();
 }

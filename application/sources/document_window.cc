@@ -5,7 +5,6 @@
 #include "cut_face_manage_widget.h"
 #include "cut_face_preview.h"
 #include "document.h"
-#include "inspector_widget.h"
 #include "document_saver.h"
 #include "export_animation_worker.h"
 #include "export_progress_widget.h"
@@ -17,6 +16,7 @@
 #include "horizontal_line_widget.h"
 #include "human_head_template.h"
 #include "image_forever.h"
+#include "inspector_widget.h"
 #include "log_browser.h"
 #include "node_property_widget.h"
 #include "part_manage_widget.h"
@@ -233,8 +233,9 @@ DocumentWindow::DocumentWindow()
     m_canvasGraphicsWidget = m_frontCanvasWidget;
 
     QVBoxLayout* toolButtonLayout = new QVBoxLayout;
-    toolButtonLayout->setSpacing(0);
-    toolButtonLayout->setContentsMargins(5, 10, 4, 0);
+    toolButtonLayout->setSpacing(6);
+    toolButtonLayout->setContentsMargins(6, 10, 6, 8);
+    toolButtonLayout->setAlignment(Qt::AlignHCenter);
 
     m_addModeButton = new ToolbarButton(":/resources/toolbar_add_red.svg");
     m_addModeButton->setCheckable(true);
@@ -277,12 +278,12 @@ DocumentWindow::DocumentWindow()
 
     toolButtonLayout->addWidget(m_addModeButton);
     toolButtonLayout->addWidget(m_selectModeButton);
-    toolButtonLayout->addSpacing(20);
+    toolButtonLayout->addSpacing(14);
     toolButtonLayout->addWidget(m_xLockButton);
     toolButtonLayout->addWidget(m_yLockButton);
     toolButtonLayout->addWidget(m_zLockButton);
     toolButtonLayout->addWidget(m_radiusLockButton);
-    toolButtonLayout->addSpacing(20);
+    toolButtonLayout->addSpacing(14);
     toolButtonLayout->addWidget(m_inprogressIndicator);
 
     QLabel* verticalLogoLabel = new QLabel;
@@ -291,6 +292,7 @@ DocumentWindow::DocumentWindow()
     verticalLogoLabel->setPixmap(QPixmap::fromImage(verticalLogoImage));
 
     QHBoxLayout* logoLayout = new QHBoxLayout;
+    logoLayout->setAlignment(Qt::AlignHCenter);
     logoLayout->addWidget(verticalLogoLabel);
     logoLayout->setContentsMargins(0, 0, 0, 0);
 
@@ -317,41 +319,43 @@ DocumentWindow::DocumentWindow()
     m_modelRenderWidget->setEyePosition(QVector3D(0.0, 0.0, -2.8));
     m_modelRenderWidget->setMoveToPosition(QVector3D(0.0, 0.0, 0.0));
 
-    auto makeViewportFrame = [this](const QString& title, QWidget* content, SkeletonGraphicsWidget* canvasWidget, bool allowMaximize) -> QFrame* {
+    auto makeViewportFrame = [this](const QString& title, QWidget* content, SkeletonGraphicsWidget* canvasWidget, bool allowMaximize, const std::function<void()>& onReset = nullptr, const QString& resetTip = QString()) -> QFrame* {
         QFrame* frame = new QFrame;
         frame->setObjectName("viewportFrame");
         frame->setMinimumSize(140, 140);
         frame->setStyleSheet("QFrame#viewportFrame { background: #1e1e1e; border: 1px solid #383838; }");
 
         QWidget* header = new QWidget;
-        header->setFixedHeight(22);
+        header->setFixedHeight(30);
         header->setFocusPolicy(Qt::NoFocus);
         header->setStyleSheet("QWidget { background: #242424; border-bottom: 1px solid #323232; }");
         QHBoxLayout* headerLayout = new QHBoxLayout(header);
-        headerLayout->setContentsMargins(8, 0, 4, 0);
-        headerLayout->setSpacing(2);
+        headerLayout->setContentsMargins(10, 0, 6, 0);
+        headerLayout->setSpacing(4);
         QLabel* titleLabel = new QLabel(title);
-        titleLabel->setStyleSheet("QLabel { color: #cccccc; font-size: 11px; font-weight: 600; border: none; background: transparent; }");
+        titleLabel->setStyleSheet("QLabel { color: #cccccc; font-size: 12px; font-weight: 600; border: none; background: transparent; }");
         headerLayout->addWidget(titleLabel);
         headerLayout->addStretch();
 
-        if (nullptr != canvasWidget) {
+        if (onReset) {
             QToolButton* resetBtn = new QToolButton;
             resetBtn->setIcon(Theme::awesome()->icon(fa::crosshairs));
-            resetBtn->setIconSize(QSize(11, 11));
-            resetBtn->setFixedSize(18, 18);
+            resetBtn->setIconSize(QSize(14, 14));
+            resetBtn->setFixedSize(26, 26);
+            resetBtn->setStyleSheet("QToolButton { padding: 0px; min-height: 0px; border-radius: 4px; }");
             resetBtn->setFocusPolicy(Qt::NoFocus);
             resetBtn->setAutoRaise(true);
-            resetBtn->setToolTip(tr("Reset View (Home)"));
-            connect(resetBtn, &QToolButton::clicked, canvasWidget, &SkeletonGraphicsWidget::resetViewTransform);
+            resetBtn->setToolTip(resetTip);
+            connect(resetBtn, &QToolButton::clicked, this, onReset);
             headerLayout->addWidget(resetBtn);
         }
 
         if (allowMaximize) {
             QToolButton* maxBtn = new QToolButton;
             maxBtn->setIcon(Theme::awesome()->icon(fa::expand));
-            maxBtn->setIconSize(QSize(11, 11));
-            maxBtn->setFixedSize(18, 18);
+            maxBtn->setIconSize(QSize(14, 14));
+            maxBtn->setFixedSize(26, 26);
+            maxBtn->setStyleSheet("QToolButton { padding: 0px; min-height: 0px; border-radius: 4px; }");
             maxBtn->setFocusPolicy(Qt::NoFocus);
             maxBtn->setAutoRaise(true);
             maxBtn->setToolTip(tr("Maximize / Restore Viewport (Tab)"));
@@ -373,11 +377,28 @@ DocumentWindow::DocumentWindow()
         return frame;
     };
 
-    m_frontFrame = makeViewportFrame(tr("Front (XY)"), m_frontCanvasWidget, m_frontCanvasWidget, true);
-    m_sideFrame = makeViewportFrame(tr("Side (ZY)"), m_sideCanvasWidget, m_sideCanvasWidget, true);
-    m_topFrame = makeViewportFrame(tr("Top (XZ)"), m_topCanvasWidget, m_topCanvasWidget, true);
-    m_perspectiveFrame = makeViewportFrame(tr("3D View"), m_modelRenderWidget, nullptr, true);
-    QFrame* cutFaceFrame = makeViewportFrame(tr("Cut Face (2D)"), m_cutFaceCanvasWidget, m_cutFaceCanvasWidget, false);
+    m_frontFrame = makeViewportFrame(
+        tr("Front (XY)"), m_frontCanvasWidget, m_frontCanvasWidget, true,
+        [this]() { m_frontCanvasWidget->resetViewTransform(); }, tr("Reset View (Home)"));
+    m_sideFrame = makeViewportFrame(
+        tr("Side (ZY)"), m_sideCanvasWidget, m_sideCanvasWidget, true,
+        [this]() { m_sideCanvasWidget->resetViewTransform(); }, tr("Reset View (Home)"));
+    m_topFrame = makeViewportFrame(
+        tr("Top (XZ)"), m_topCanvasWidget, m_topCanvasWidget, true,
+        [this]() { m_topCanvasWidget->resetViewTransform(); }, tr("Reset View (Home)"));
+    m_perspectiveFrame = makeViewportFrame(
+        tr("3D View"), m_modelRenderWidget, nullptr, true,
+        [this]() {
+            m_modelRenderWidget->setXRotation(ModelWidget::m_defaultXRotation);
+            m_modelRenderWidget->setYRotation(ModelWidget::m_defaultYRotation);
+            m_modelRenderWidget->setZRotation(ModelWidget::m_defaultZRotation);
+            m_modelRenderWidget->setEyePosition(QVector3D(0.0, 0.0, -2.8));
+            m_modelRenderWidget->setMoveToPosition(QVector3D(0.0, 0.0, 0.0));
+        },
+        tr("Reset 3D View"));
+    QFrame* cutFaceFrame = makeViewportFrame(
+        tr("Cut Face (2D)"), m_cutFaceCanvasWidget, m_cutFaceCanvasWidget, false,
+        [this]() { m_cutFaceCanvasWidget->resetViewTransform(); }, tr("Reset View (Home)"));
 
     m_topRowSplitter = new QSplitter(Qt::Horizontal);
     m_topRowSplitter->setChildrenCollapsible(false);
@@ -434,23 +455,30 @@ DocumentWindow::DocumentWindow()
     m_sidebarTabWidget = new QTabWidget;
     m_sidebarTabWidget->setDocumentMode(true);
     m_sidebarTabWidget->setTabPosition(QTabWidget::North);
+    m_sidebarTabWidget->setElideMode(Qt::ElideRight);
+    m_sidebarTabWidget->setMinimumHeight(120);
+    m_sidebarTabWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    m_sidebarTabWidget->tabBar()->setExpanding(true);
+    m_sidebarTabWidget->tabBar()->setUsesScrollButtons(false);
     m_sidebarTabWidget->addTab(m_partManageWidget, tr("Parts"));
     m_sidebarTabWidget->addTab(m_cutFaceManageWidget, tr("Cut Faces"));
     m_sidebarTabWidget->addTab(m_boneManageWidget, tr("Bones"));
     m_sidebarTabWidget->addTab(m_animationManageWidget, tr("Anim"));
 
     QWidget* inspectorHeader = new QWidget;
-    inspectorHeader->setFixedHeight(24);
+    inspectorHeader->setFixedHeight(30);
     inspectorHeader->setFocusPolicy(Qt::NoFocus);
     inspectorHeader->setStyleSheet("QWidget { background: #262626; border-top: 1px solid #353535; border-bottom: 1px solid #353535; }");
     QHBoxLayout* inspectorHeaderLayout = new QHBoxLayout(inspectorHeader);
-    inspectorHeaderLayout->setContentsMargins(8, 0, 8, 0);
+    inspectorHeaderLayout->setContentsMargins(10, 0, 10, 0);
     QLabel* inspectorTitle = new QLabel(tr("Properties"));
-    inspectorTitle->setStyleSheet("QLabel { color: #e0e0e0; font-size: 11px; font-weight: 600; border: none; background: transparent; }");
+    inspectorTitle->setStyleSheet("QLabel { color: #e0e0e0; font-size: 12px; font-weight: 600; border: none; background: transparent; }");
     inspectorHeaderLayout->addWidget(inspectorTitle);
     inspectorHeaderLayout->addStretch();
 
     QWidget* inspectorPanel = new QWidget;
+    inspectorPanel->setMinimumHeight(120);
+    inspectorPanel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     QVBoxLayout* inspectorPanelLayout = new QVBoxLayout(inspectorPanel);
     inspectorPanelLayout->setContentsMargins(0, 0, 0, 0);
     inspectorPanelLayout->setSpacing(0);
@@ -459,13 +487,16 @@ DocumentWindow::DocumentWindow()
 
     QSplitter* sidebarVerticalSplitter = new QSplitter(Qt::Vertical);
     sidebarVerticalSplitter->setChildrenCollapsible(false);
+    sidebarVerticalSplitter->setHandleWidth(6);
     sidebarVerticalSplitter->addWidget(m_sidebarTabWidget);
     sidebarVerticalSplitter->addWidget(inspectorPanel);
-    sidebarVerticalSplitter->setSizes({ 360, 320 });
+    sidebarVerticalSplitter->setStretchFactor(0, 1);
+    sidebarVerticalSplitter->setStretchFactor(1, 1);
+    sidebarVerticalSplitter->setSizes({ 360, 360 });
 
     m_unifiedSidebar = new QWidget;
     m_unifiedSidebar->setObjectName("unifiedSidebar");
-    m_unifiedSidebar->setMinimumWidth(260);
+    m_unifiedSidebar->setMinimumWidth(320);
     m_unifiedSidebar->setStyleSheet("QWidget#unifiedSidebar { background: #232323; border-left: 1px solid #383838; }");
     QVBoxLayout* sidebarLayout = new QVBoxLayout(m_unifiedSidebar);
     sidebarLayout->setContentsMargins(0, 0, 0, 0);
@@ -480,11 +511,11 @@ DocumentWindow::DocumentWindow()
 
     // Compact Viewport Toolbar
     QWidget* viewportToolbar = new QWidget;
-    viewportToolbar->setFixedHeight(32);
+    viewportToolbar->setMinimumHeight(42);
     viewportToolbar->setStyleSheet("QWidget { background: #262626; border-bottom: 1px solid #383838; }");
     QHBoxLayout* viewportToolbarLayout = new QHBoxLayout(viewportToolbar);
-    viewportToolbarLayout->setContentsMargins(8, 3, 8, 3);
-    viewportToolbarLayout->setSpacing(4);
+    viewportToolbarLayout->setContentsMargins(8, 5, 8, 5);
+    viewportToolbarLayout->setSpacing(6);
 
     auto createViewportToolButton = [](const QString& text, bool checkable, const QString& tip) {
         QToolButton* btn = new QToolButton;
@@ -495,34 +526,53 @@ DocumentWindow::DocumentWindow()
         return btn;
     };
 
+    m_toolbarQuadViewButton = createViewportToolButton(tr("Quad"), true, tr("Show all 4 viewports"));
+    m_toolbarFrontViewButton = createViewportToolButton(tr("Front"), true, tr("Focus Front (XY) viewport"));
+    m_toolbarSideViewButton = createViewportToolButton(tr("Side"), true, tr("Focus Side (ZY) viewport"));
+    m_toolbarTopViewButton = createViewportToolButton(tr("Top"), true, tr("Focus Top (XZ) viewport"));
+    m_toolbar3dViewButton = createViewportToolButton(tr("3D"), true, tr("Focus 3D viewport"));
+
+    QFrame* toolbarSep1 = new QFrame;
+    toolbarSep1->setFrameShape(QFrame::VLine);
+    toolbarSep1->setFixedWidth(1);
+    toolbarSep1->setStyleSheet("QFrame { background: #3f3f3f; }");
+
     m_toolbarWireframeButton = createViewportToolButton(tr("Wire"), true, tr("Toggle 3D Wireframe (W)"));
     m_toolbarColorButton = createViewportToolButton(tr("Color"), true, tr("Toggle Color / Shading"));
-
-    QFrame* toolbarSep2 = new QFrame;
-    toolbarSep2->setFrameShape(QFrame::VLine);
-    toolbarSep2->setFixedWidth(1);
-    toolbarSep2->setStyleSheet("QFrame { background: #3f3f3f; }");
-
-    QToolButton* camFrontBtn = createViewportToolButton(tr("Front"), false, tr("3D View: Front"));
-    QToolButton* camSideBtn = createViewportToolButton(tr("Side"), false, tr("3D View: Side"));
-    QToolButton* camTopBtn = createViewportToolButton(tr("Top"), false, tr("3D View: Top"));
-    QToolButton* camResetBtn = createViewportToolButton(tr("3D Reset"), false, tr("Reset 3D Camera Orbit"));
+    m_toolbarSnapGridButton = createViewportToolButton(tr("Snap"), true, tr("Snap to Grid (Shift+Tab; hold Ctrl to toggle temporarily)"));
 
     m_toolbarSidebarButton = createViewportToolButton(tr("Sidebar"), true, tr("Show / Hide Inspector & Panels"));
     m_toolbarSidebarButton->setChecked(true);
 
+    viewportToolbarLayout->addWidget(m_toolbarQuadViewButton);
+    viewportToolbarLayout->addWidget(m_toolbarFrontViewButton);
+    viewportToolbarLayout->addWidget(m_toolbarSideViewButton);
+    viewportToolbarLayout->addWidget(m_toolbarTopViewButton);
+    viewportToolbarLayout->addWidget(m_toolbar3dViewButton);
+    viewportToolbarLayout->addSpacing(2);
+    viewportToolbarLayout->addWidget(toolbarSep1);
+    viewportToolbarLayout->addSpacing(2);
     viewportToolbarLayout->addWidget(m_toolbarWireframeButton);
     viewportToolbarLayout->addWidget(m_toolbarColorButton);
+    viewportToolbarLayout->addWidget(m_toolbarSnapGridButton);
     viewportToolbarLayout->addStretch();
-    viewportToolbarLayout->addWidget(toolbarSep2);
-    viewportToolbarLayout->addSpacing(4);
-    viewportToolbarLayout->addWidget(camFrontBtn);
-    viewportToolbarLayout->addWidget(camSideBtn);
-    viewportToolbarLayout->addWidget(camTopBtn);
-    viewportToolbarLayout->addWidget(camResetBtn);
-    viewportToolbarLayout->addSpacing(6);
     viewportToolbarLayout->addWidget(m_toolbarSidebarButton);
 
+    connect(m_toolbarQuadViewButton, &QToolButton::clicked, this, [this]() {
+        setSoleViewport(nullptr);
+    });
+    connect(m_toolbarFrontViewButton, &QToolButton::clicked, this, [this]() {
+        setSoleViewport(m_frontFrame);
+    });
+    connect(m_toolbarSideViewButton, &QToolButton::clicked, this, [this]() {
+        setSoleViewport(m_sideFrame);
+    });
+    connect(m_toolbarTopViewButton, &QToolButton::clicked, this, [this]() {
+        setSoleViewport(m_topFrame);
+    });
+    connect(m_toolbar3dViewButton, &QToolButton::clicked, this, [this]() {
+        setSoleViewport(m_perspectiveFrame);
+    });
     connect(m_toolbarWireframeButton, &QToolButton::clicked, this, [this]() {
         m_modelRenderWidget->toggleWireframe();
         m_boneManageWidget->setWireframeVisible(m_modelRenderWidget->isWireframeVisible());
@@ -532,30 +582,13 @@ DocumentWindow::DocumentWindow()
         toggleRenderColor();
         updateViewportToolbarState();
     });
+    connect(m_toolbarSnapGridButton, &QToolButton::clicked, this, [this](bool checked) {
+        setSnapToGrid(checked);
+    });
     connect(m_toolbarSidebarButton, &QToolButton::clicked, this, [this](bool checked) {
         if (m_unifiedSidebar)
             m_unifiedSidebar->setVisible(checked);
         updateViewportToolbarState();
-    });
-    connect(camFrontBtn, &QToolButton::clicked, this, [this]() {
-        m_modelRenderWidget->setXRotation(0);
-        m_modelRenderWidget->setYRotation(0);
-        m_modelRenderWidget->setZRotation(0);
-    });
-    connect(camSideBtn, &QToolButton::clicked, this, [this]() {
-        m_modelRenderWidget->setXRotation(0);
-        m_modelRenderWidget->setYRotation(90 * 16);
-        m_modelRenderWidget->setZRotation(0);
-    });
-    connect(camTopBtn, &QToolButton::clicked, this, [this]() {
-        m_modelRenderWidget->setXRotation(90 * 16);
-        m_modelRenderWidget->setYRotation(0);
-        m_modelRenderWidget->setZRotation(0);
-    });
-    connect(camResetBtn, &QToolButton::clicked, this, [this]() {
-        m_modelRenderWidget->setXRotation(ModelWidget::m_defaultXRotation);
-        m_modelRenderWidget->setYRotation(ModelWidget::m_defaultYRotation);
-        m_modelRenderWidget->setZRotation(ModelWidget::m_defaultZRotation);
     });
 
     // Cut Face Editing Mode Top Banner
@@ -596,7 +629,7 @@ DocumentWindow::DocumentWindow()
     m_mainHorizontalSplitter->addWidget(m_unifiedSidebar);
     m_mainHorizontalSplitter->setStretchFactor(0, 1);
     m_mainHorizontalSplitter->setStretchFactor(1, 0);
-    m_mainHorizontalSplitter->setSizes({ 960, 290 });
+    m_mainHorizontalSplitter->setSizes({ 920, 360 });
 
     // Bottom Status Bar
     m_statusSelectionLabel = new QLabel;
@@ -611,7 +644,7 @@ DocumentWindow::DocumentWindow()
     leftToolPanel->setObjectName("leftToolShelf");
     leftToolPanel->setStyleSheet(
         "QWidget#leftToolShelf { background: #222222; border-right: 1px solid #353535; }"
-        "QWidget#leftToolShelf QPushButton { border: none; border-radius: 3px; background: transparent; }"
+        "QWidget#leftToolShelf QPushButton { border: none; border-radius: 6px; padding: 0px; min-height: 0px; min-width: 0px; background: transparent; }"
         "QWidget#leftToolShelf QPushButton:hover { background: #323232; }"
         "QWidget#leftToolShelf QPushButton:checked { background: #3b2d26; border-left: 3px solid #fc6621; }");
     leftToolPanel->setLayout(mainLeftLayout);
@@ -838,6 +871,14 @@ DocumentWindow::DocumentWindow()
     });
     m_viewMenu->addAction(m_toggleColorAction);
 
+    m_toggleSnapToGridAction = new QAction(tr("Snap to Grid"), this);
+    m_toggleSnapToGridAction->setCheckable(true);
+    m_toggleSnapToGridAction->setChecked(m_snapToGrid);
+    connect(m_toggleSnapToGridAction, &QAction::triggered, this, [this](bool checked) {
+        setSnapToGrid(checked);
+    });
+    m_viewMenu->addAction(m_toggleSnapToGridAction);
+
     // The atlas of the document: its size, and the soft light painted into its colour
     {
         QMenu* sizeMenu = m_viewMenu->addMenu(tr("Texture Size"));
@@ -887,6 +928,31 @@ DocumentWindow::DocumentWindow()
         };
         connect(m_document, &Document::textureSettingsChanged, this, showSettings);
         showSettings();
+    }
+
+    m_viewMenu->addSeparator();
+    {
+        QMenu* languageMenu = m_viewMenu->addMenu(tr("Language"));
+        QActionGroup* languageGroup = new QActionGroup(this);
+        const std::pair<QString, QString> languages[] = {
+            { tr("System Default"), QString() },
+            { QStringLiteral("English"), QStringLiteral("en") },
+            { QStringLiteral("简体中文"), QStringLiteral("zh_CN") },
+        };
+        QString currentLanguage = Preferences::instance().language();
+        for (const auto& entry : languages) {
+            QAction* action = languageMenu->addAction(entry.first);
+            action->setCheckable(true);
+            action->setChecked(currentLanguage == entry.second);
+            languageGroup->addAction(action);
+            QString langCode = entry.second;
+            connect(action, &QAction::triggered, this, [this, langCode]() {
+                Preferences::instance().setLanguage(langCode);
+                Preferences::instance().sync();
+                QMessageBox::information(this, tr("Language"),
+                    tr("Language preference saved. Please restart Dust3D for the change to take effect."));
+            });
+        }
     }
 
     m_windowMenu = menuBar()->addMenu(tr("&Window"));
@@ -1481,6 +1547,7 @@ void DocumentWindow::showKeyboardShortcuts()
         // View
         { tr("W"), tr("Toggle Wireframe") },
         { tr("Tab"), tr("Maximize / Restore Viewport") },
+        { tr("Shift+Tab"), tr("Snap to Grid") },
         { tr("Home"), tr("Reset active 2D viewport") },
         { tr("Middle-Drag / Alt+Drag"), tr("Pan 2D viewport") },
         { tr("Wheel / Alt+Wheel"), tr("Zoom 2D viewport") },
@@ -1557,6 +1624,25 @@ void DocumentWindow::makeDockWidgetsNonFocusable()
 
 bool DocumentWindow::eventFilter(QObject* watched, QEvent* event)
 {
+    if ((event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride) && isActiveWindow()) {
+        QKeyEvent* keyEvent = static_cast<QKeyEvent*>(event);
+        bool isShiftTab = (keyEvent->key() == Qt::Key_Backtab
+            || (keyEvent->key() == Qt::Key_Tab && keyEvent->modifiers() == Qt::ShiftModifier));
+        if (isShiftTab) {
+            QWidget* focused = QApplication::focusWidget();
+            if (!qobject_cast<QLineEdit*>(focused)
+                && !qobject_cast<QTextEdit*>(focused)
+                && !qobject_cast<QAbstractSpinBox*>(focused)) {
+                if (event->type() == QEvent::ShortcutOverride) {
+                    event->accept();
+                    return true;
+                }
+                setSnapToGrid(!m_snapToGrid);
+                return true;
+            }
+        }
+    }
+
     if (event->type() == QEvent::KeyPress && isActiveWindow() && m_workspaceStack && m_workspaceStack->currentIndex() == 0) {
         QKeyEvent* keyEvent = static_cast<QKeyEvent*>(event);
         if (keyEvent->key() == Qt::Key_Tab && keyEvent->modifiers() == Qt::NoModifier) {
@@ -2964,10 +3050,10 @@ QShortcut* DocumentWindow::createShortcut(QKeySequence key)
     return shortcut;
 }
 
-#define defineShortcut(keyVal, widget, funcName) \
+#define defineShortcut(keyVal, widget, funcName)                                     \
     QObject::connect(createShortcut(keyVal), &QShortcut::activated, this, [this]() { \
-        if (m_canvasGraphicsWidget) \
-            (m_canvasGraphicsWidget->*funcName)(); \
+        if (m_canvasGraphicsWidget)                                                  \
+            (m_canvasGraphicsWidget->*funcName)();                                   \
     })
 
 void DocumentWindow::initializeToolShortcuts(SkeletonGraphicsWidget* graphicsWidget)
@@ -3273,14 +3359,18 @@ void DocumentWindow::setActiveCanvasWidget(SkeletonGraphicsWidget* widget)
     updateStatusBar();
 }
 
-void DocumentWindow::toggleMaximizeViewport(QFrame* targetFrame)
+void DocumentWindow::setSoleViewport(QFrame* targetFrame)
 {
-    if (nullptr == targetFrame || nullptr == m_workspaceStack || m_workspaceStack->currentIndex() != 0)
-        return;
-    if (targetFrame != m_frontFrame && targetFrame != m_sideFrame && targetFrame != m_topFrame && targetFrame != m_perspectiveFrame)
+    if (m_document && m_document->isCutFaceEditMode()) {
+        if (m_sidebarTabWidget && m_sidebarTabWidget->currentIndex() == 1)
+            m_sidebarTabWidget->setCurrentIndex(0);
+        m_document->setCutFaceEditMode(false);
+    }
+
+    if (nullptr == m_workspaceStack || m_workspaceStack->currentIndex() != 0)
         return;
 
-    if (m_maximizedViewportFrame == targetFrame) {
+    if (nullptr == targetFrame) {
         if (m_frontFrame)
             m_frontFrame->show();
         if (m_sideFrame)
@@ -3304,8 +3394,12 @@ void DocumentWindow::toggleMaximizeViewport(QFrame* targetFrame)
         m_maximizedViewportFrame = nullptr;
         for (const auto& entry : m_viewportMaxButtons)
             entry.second->setIcon(Theme::awesome()->icon(fa::expand));
+        updateViewportToolbarState();
         return;
     }
+
+    if (targetFrame != m_frontFrame && targetFrame != m_sideFrame && targetFrame != m_topFrame && targetFrame != m_perspectiveFrame)
+        return;
 
     if (nullptr == m_maximizedViewportFrame) {
         if (m_topRowSplitter)
@@ -3340,6 +3434,14 @@ void DocumentWindow::toggleMaximizeViewport(QFrame* targetFrame)
             }
         }
     }
+    updateViewportToolbarState();
+}
+
+void DocumentWindow::toggleMaximizeViewport(QFrame* targetFrame)
+{
+    if (nullptr == targetFrame)
+        return;
+    setSoleViewport(m_maximizedViewportFrame == targetFrame ? nullptr : targetFrame);
 }
 
 void DocumentWindow::syncSelectionFrom(SkeletonGraphicsWidget* source)
@@ -3357,10 +3459,42 @@ void DocumentWindow::syncSelectionFrom(SkeletonGraphicsWidget* source)
     m_syncingSelection = false;
 }
 
+void DocumentWindow::setSnapToGrid(bool enabled)
+{
+    if (m_snapToGrid == enabled)
+        return;
+    m_snapToGrid = enabled;
+    for (SkeletonGraphicsWidget* canvas : m_allCanvasWidgets) {
+        if (canvas)
+            canvas->setSnapToGrid(enabled);
+    }
+    updateViewportToolbarState();
+}
+
 void DocumentWindow::updateViewportToolbarState()
 {
     if (nullptr == m_document)
         return;
+    if (m_toolbarQuadViewButton) {
+        QSignalBlocker b(m_toolbarQuadViewButton);
+        m_toolbarQuadViewButton->setChecked(nullptr == m_maximizedViewportFrame);
+    }
+    if (m_toolbarFrontViewButton) {
+        QSignalBlocker b(m_toolbarFrontViewButton);
+        m_toolbarFrontViewButton->setChecked(m_maximizedViewportFrame == m_frontFrame);
+    }
+    if (m_toolbarSideViewButton) {
+        QSignalBlocker b(m_toolbarSideViewButton);
+        m_toolbarSideViewButton->setChecked(m_maximizedViewportFrame == m_sideFrame);
+    }
+    if (m_toolbarTopViewButton) {
+        QSignalBlocker b(m_toolbarTopViewButton);
+        m_toolbarTopViewButton->setChecked(m_maximizedViewportFrame == m_topFrame);
+    }
+    if (m_toolbar3dViewButton) {
+        QSignalBlocker b(m_toolbar3dViewButton);
+        m_toolbar3dViewButton->setChecked(m_maximizedViewportFrame == m_perspectiveFrame);
+    }
     bool isAdd = (Document::EditMode::Add == m_document->editMode);
     if (m_addModeButton) {
         QSignalBlocker b(m_addModeButton);
@@ -3377,6 +3511,14 @@ void DocumentWindow::updateViewportToolbarState()
     if (m_toolbarColorButton) {
         QSignalBlocker b(m_toolbarColorButton);
         m_toolbarColorButton->setChecked(!m_modelRemoveColor);
+    }
+    if (m_toolbarSnapGridButton) {
+        QSignalBlocker b(m_toolbarSnapGridButton);
+        m_toolbarSnapGridButton->setChecked(m_snapToGrid);
+    }
+    if (m_toggleSnapToGridAction) {
+        QSignalBlocker b(m_toggleSnapToGridAction);
+        m_toggleSnapToGridAction->setChecked(m_snapToGrid);
     }
     if (m_toolbarSidebarButton && m_unifiedSidebar) {
         QSignalBlocker b(m_toolbarSidebarButton);
@@ -3452,9 +3594,9 @@ void DocumentWindow::updateStatusBar()
 
     QString statusTag = m_isLastMeshGenerationSucceed ? tr("OK") : tr("Mesh Warning");
     m_statusMeshLabel->setText(tr("Verts: %1   Faces: %2   [%3]")
-                                   .arg(m_lastMeshVertexCount)
-                                   .arg(m_lastMeshFaceCount)
-                                   .arg(statusTag));
+            .arg(m_lastMeshVertexCount)
+            .arg(m_lastMeshFaceCount)
+            .arg(statusTag));
     m_statusMeshLabel->setStyleSheet(m_isLastMeshGenerationSucceed
             ? "QLabel { padding: 0 8px; color: #a8c4a8; }"
             : "QLabel { padding: 0 8px; color: #fc8844; font-weight: 600; }");

@@ -1,11 +1,14 @@
 #include "document.h"
 #include "document_window.h"
+#include "preferences.h"
 #include "theme.h"
 #include "version.h"
 #include <QApplication>
 #include <QDebug>
 #include <QFile>
+#include <QLocale>
 #include <QSurfaceFormat>
+#include <QTranslator>
 #include <cstdio>
 #include <dust3d/base/string.h>
 #include <iostream>
@@ -74,11 +77,24 @@ int main(int argc, char* argv[])
 
     g_app = new QApplication(argc, argv);
 
-    Theme::initialize();
-
     QCoreApplication::setApplicationName(APP_NAME);
     QCoreApplication::setOrganizationName(APP_COMPANY);
     QCoreApplication::setOrganizationDomain(APP_HOMEPAGE_URL);
+
+    QString lang = Preferences::instance().language();
+    if (lang.isEmpty()) {
+        QString sysLocale = QLocale::system().name();
+        if (sysLocale.startsWith("zh", Qt::CaseInsensitive))
+            lang = "zh_CN";
+    }
+    QTranslator* appTranslator = nullptr;
+    if (lang == "zh_CN") {
+        appTranslator = new QTranslator(g_app);
+        if (appTranslator->load(":/translations/dust3d_zh_CN.qm"))
+            g_app->installTranslator(appTranslator);
+    }
+
+    Theme::initialize();
 
     // Batch mode: when an export target is given, run without showing any window.
     bool batchMode = false;

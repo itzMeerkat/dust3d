@@ -4,8 +4,6 @@
 #include <QPushButton>
 #include <QString>
 
-class QSvgWidget;
-
 class ToolbarButton : public QPushButton {
     Q_OBJECT
 public:
@@ -13,7 +11,7 @@ public:
     void setIcon(const QString& filename);
 
 private:
-    QSvgWidget* m_iconWidget = nullptr;
+    int m_iconSide = 0;
 };
 
 #endif

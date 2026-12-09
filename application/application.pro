@@ -38,6 +38,7 @@ win32-msvc* {
     CONFIG += force_debug_info
 }
 
+# not really working
 win32-g++ {
     QMAKE_CXXFLAGS += -O2
     QMAKE_CXXFLAGS += -Wa,-mbig-obj
@@ -99,6 +100,8 @@ macx {
 }
 
 RESOURCES += resources.qrc
+
+TRANSLATIONS += translations/dust3d_zh_CN.ts
 
 # The TBB stand-in must come before any system TBB (see third_party/autoremesher/README.md)
 INCLUDEPATH += ../third_party/autoremesher/tbbshim

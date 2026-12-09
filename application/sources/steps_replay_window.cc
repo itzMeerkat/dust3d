@@ -206,6 +206,7 @@ void StepsReplayWindow::showPropertyWidgetForComponent(const dust3d::Uuid& demoC
         m_currentPropertyWidget->move(demoGeo.right() - 300, demoGeo.top() + 60);
     }
 
+    m_currentPropertyWidget->adjustSize();
     m_currentPropertyWidget->show();
 }
 

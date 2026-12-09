@@ -56,58 +56,75 @@ void Theme::initialize()
     QFont font;
     font.setWeight(QFont::Normal);
     font.setBold(false);
-    font.setPointSize(9);
+#if defined(Q_OS_ANDROID)
+    font.setPointSize(11);
+#else
+    font.setPointSize(10);
+#endif
     QApplication::setFont(font);
 
     QFontMetrics fontMetrics(QApplication::font());
     Theme::toolIconFontSize = fontMetrics.height();
-    Theme::toolIconSize = (int)(Theme::toolIconFontSize * 1.5);
+#if defined(Q_OS_ANDROID)
+    Theme::toolIconSize = std::max(44, (int)(Theme::toolIconFontSize * 2.1));
     Theme::miniIconFontSize = (int)(Theme::toolIconFontSize * 0.85);
-    Theme::miniIconSize = (int)(Theme::miniIconFontSize * 1.5);
-    Theme::partPreviewImageSize = (Theme::miniIconSize * 3.7);
-    Theme::sidebarPreferredWidth = Theme::partPreviewImageSize * 4.5;
+    Theme::miniIconSize = std::max(36, (int)(Theme::miniIconFontSize * 1.9));
+#else
+    Theme::toolIconSize = std::max(36, (int)(Theme::toolIconFontSize * 2.1));
+    Theme::miniIconFontSize = (int)(Theme::toolIconFontSize * 0.85);
+    Theme::miniIconSize = std::max(28, (int)(Theme::miniIconFontSize * 1.9));
+#endif
+    Theme::partPreviewImageSize = (Theme::miniIconSize * 2.5);
+    Theme::sidebarPreferredWidth = Theme::partPreviewImageSize * 4.0;
     Theme::previewIconBorderSize = std::max(1, Theme::partPreviewImageSize / 20);
     Theme::previewIconMargin = std::max(1, Theme::previewIconBorderSize / 2);
-    Theme::previewIconBorderRadius = std::max(3, Theme::partPreviewImageSize / 10);
+    Theme::previewIconBorderRadius = std::max(4, Theme::partPreviewImageSize / 10);
 
-    int checkboxSize = Theme::toolIconFontSize;
-    int checkboxRadius = std::max(3, Theme::toolIconFontSize / 4);
+    int checkboxSize = std::max(18, (int)(Theme::toolIconFontSize * 1.15));
+    int checkboxRadius = std::max(4, Theme::toolIconFontSize / 4);
 
     QString globalStyle = QString(
-        "QPushButton:disabled { color: #787878; }"
-        "QComboBox { qproperty-sizeAdjustPolicy: AdjustToContents; padding: 2px 6px; border: 1px solid #444444; border-radius: 3px; background: %2; }"
+        "QPushButton { min-height: 26px; padding: 4px 10px; border: 1px solid #484848; border-radius: 5px; background-color: %1; color: #ffffff; }"
+        "QPushButton:hover { background-color: #424242; border-color: #5e5e5e; }"
+        "QPushButton:pressed { background-color: #2c2c2c; }"
+        "QPushButton:disabled { color: #787878; background-color: #2a2a2a; border-color: #353535; }"
+        "ToolbarButton { border: none; padding: 0px; min-height: 0px; min-width: 0px; background: transparent; }"
+        "QComboBox { qproperty-sizeAdjustPolicy: AdjustToMinimumContentsLengthWithIcon; min-height: 26px; padding: 3px 8px; border: 1px solid #444444; border-radius: 5px; background: %1; }"
         "QComboBox:hover { border-color: #666666; }"
-        "QComboBox QAbstractItemView { min-width: 12em; background: #2b2b2b; border: 1px solid #454545; selection-background-color: %6; }"
-        "QCheckBox { spacing: 5px; }"
-        "QCheckBox::indicator { width: %4px; height: %4px; border: 1px solid %3; border-radius: %5px; background-color: %2; }"
-        "QCheckBox::indicator:checked { border: 1px solid %6; background-color: %2; image: url(:/resources/checkmark.svg); }"
+        "QComboBox QAbstractItemView { min-width: 12em; background: #2b2b2b; border: 1px solid #454545; selection-background-color: %5; }"
+        "QSpinBox, QDoubleSpinBox, QLineEdit { min-height: 26px; padding: 2px 6px; border: 1px solid #444444; border-radius: 5px; background: #191919; }"
+        "QSlider::groove:horizontal { height: 6px; background: #3c3c3c; border-radius: 3px; }"
+        "QSlider::handle:horizontal { width: 16px; height: 16px; margin: -5px 0; border-radius: 8px; background: %5; }"
+        "QSlider::handle:horizontal:hover { background: #ff8040; }"
+        "QCheckBox { spacing: 6px; min-height: 24px; }"
+        "QCheckBox::indicator { width: %3px; height: %3px; border: 1px solid %2; border-radius: %4px; background-color: %1; }"
+        "QCheckBox::indicator:checked { border: 1px solid %5; background-color: %1; image: url(:/resources/checkmark.svg); }"
         "QProgressBar { max-height: 4px; }"
-        "QFrame#separatorLine { background-color: %7; min-height: 1px; max-height: 1px; border: none; }"
+        "QFrame#separatorLine { background-color: %6; min-height: 1px; max-height: 1px; border: none; }"
         "QDockWidget::title { background: #2d2d2d; padding: 5px 8px; border-bottom: 1px solid #3f3f3f; font-weight: 500; }"
-        "QGroupBox { border: 1px solid #3c3c3c; border-radius: 4px; margin-top: 8px; padding: 8px 6px 6px 6px; }"
+        "QGroupBox { border: 1px solid #3c3c3c; border-radius: 6px; margin-top: 10px; padding: 10px 8px 8px 8px; }"
         "QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 8px; padding: 0 4px; color: #cfcfcf; }"
         "QMenu { background-color: #2b2b2b; border: 1px solid #454545; padding: 4px 0; }"
-        "QMenu::item { padding: 5px 20px; }"
+        "QMenu::item { padding: 8px 22px; }"
         "QMenu::item:selected { background-color: #3e3e3e; color: #ffffff; }"
         "QMenu::separator { height: 1px; background: #3e3e3e; margin: 4px 8px; }"
-        "QScrollBar:vertical { background: #222222; width: 8px; margin: 0; }"
-        "QScrollBar::handle:vertical { background: #555555; min-height: 24px; border-radius: 4px; }"
+        "QScrollBar:vertical { background: #222222; width: 10px; margin: 0; }"
+        "QScrollBar::handle:vertical { background: #555555; min-height: 28px; border-radius: 5px; }"
         "QScrollBar::handle:vertical:hover { background: #777777; }"
         "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
-        "QScrollBar:horizontal { background: #222222; height: 8px; margin: 0; }"
-        "QScrollBar::handle:horizontal { background: #555555; min-width: 24px; border-radius: 4px; }"
+        "QScrollBar:horizontal { background: #222222; height: 10px; margin: 0; }"
+        "QScrollBar::handle:horizontal { background: #555555; min-width: 28px; border-radius: 5px; }"
         "QScrollBar::handle:horizontal:hover { background: #777777; }"
         "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }"
-        "QSplitter::handle { background: #3a3a3a; width: 3px; height: 3px; }"
-        "QSplitter::handle:hover { background: %6; }"
+        "QSplitter::handle { background: #3a3a3a; width: 5px; height: 5px; }"
+        "QSplitter::handle:hover { background: %5; }"
         "QStatusBar { background: #202020; border-top: 1px solid #383838; color: #cccccc; }"
         "QStatusBar::item { border: none; }"
-        "QToolButton { border: 1px solid transparent; border-radius: 3px; padding: 3px 6px; background: transparent; color: #dddddd; }"
+        "QToolButton { border: 1px solid transparent; border-radius: 6px; padding: 6px 10px; min-height: 28px; background: transparent; color: #dddddd; }"
         "QToolButton:hover { background: #3d3d3d; }"
-        "QToolButton:checked { background: #3a2b25; border: 1px solid %6; color: #ffffff; }"
-        "QTabBar::tab { padding: 6px 4px; border: none; background: %2; }"
-        "QTabBar::tab:selected { border-left: 2px solid %6; }")
-                              .arg(Theme::darkBackground.name())
+        "QToolButton:checked { background: #3a2b25; border: 1px solid %5; color: #ffffff; }"
+        "QTabBar::tab { padding: 8px 6px; min-height: 26px; border: none; background: %1; }"
+        "QTabBar::tab:selected { border-bottom: 2px solid %5; background: #2d2d2d; }")
                               .arg(Theme::altDarkBackground.name())
                               .arg(Theme::buttonDimmed.name())
                               .arg(checkboxSize)
@@ -137,6 +154,7 @@ void Theme::initAwesomeButton(QPushButton* button)
 {
     button->setFont(Theme::awesome()->font(Theme::toolIconFontSize));
     button->setFixedSize(Theme::toolIconSize, Theme::toolIconSize);
+    button->setStyleSheet("QPushButton { padding: 0px; min-height: 0px; min-width: 0px; }");
     button->setFocusPolicy(Qt::NoFocus);
 }
 
@@ -180,12 +198,13 @@ void Theme::updateAwesomeMiniButton(QPushButton* button, QChar icon, bool highli
         color = Theme::buttonDisabled;
     }
 
-    button->setStyleSheet("QPushButton {border: none; background: none; color: " + color.name() + ";}");
+    button->setStyleSheet("QPushButton {border: none; background: none; padding: 0px; min-height: 0px; color: " + color.name() + ";}");
 }
 
 void Theme::initAwesomeToolButtonWithoutFont(QPushButton* button)
 {
     button->setFixedSize(Theme::miniIconSize, Theme::miniIconSize);
+    button->setStyleSheet("QPushButton { padding: 0px; min-height: 0px; min-width: 0px; }");
     button->setFocusPolicy(Qt::NoFocus);
 }
 
@@ -217,6 +236,9 @@ void Theme::initCheckbox(QCheckBox* checkbox)
 void Theme::initIconButton(QPushButton* button)
 {
     button->setFixedSize(Theme::toolIconSize, Theme::toolIconSize);
+    int iconSide = std::max(16, (int)(Theme::toolIconSize * 0.55));
+    button->setIconSize(QSize(iconSide, iconSide));
+    button->setStyleSheet("QPushButton { padding: 0px; min-height: 0px; min-width: 0px; }");
 }
 
 void Theme::initLineEdit(QLineEdit* edit)

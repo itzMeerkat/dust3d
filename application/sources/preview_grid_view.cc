@@ -1,5 +1,6 @@
 #include "preview_grid_view.h"
 #include "theme.h"
+#include <QScroller>
 
 PreviewGridView::PreviewGridView(QWidget* parent)
     : QListView(parent)
@@ -19,6 +20,9 @@ PreviewGridView::PreviewGridView(QWidget* parent)
     setGridSize(QSize(Theme::partPreviewImageSize, Theme::partPreviewImageSize));
     setMovement(QListView::Free);
     setFlow(QListView::LeftToRight);
+    setWrapping(true);
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setSelectionMode(QAbstractItemView::ExtendedSelection);
     setResizeMode(QListView::Adjust);
+    QScroller::grabGesture(viewport(), QScroller::TouchGesture);
 }

@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QScrollArea>
+#include <QScroller>
 #include <QTextEdit>
 #include <QVBoxLayout>
 #include <set>
@@ -24,8 +25,9 @@ InspectorWidget::InspectorWidget(Document* document, QWidget* parent)
     m_scrollArea = new QScrollArea;
     m_scrollArea->setWidgetResizable(true);
     m_scrollArea->setFrameShape(QFrame::NoFrame);
-    m_scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    m_scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_scrollArea->setWidget(m_contentContainer);
+    QScroller::grabGesture(m_scrollArea->viewport(), QScroller::TouchGesture);
 
     QVBoxLayout* outerLayout = new QVBoxLayout(this);
     outerLayout->setContentsMargins(0, 0, 0, 0);

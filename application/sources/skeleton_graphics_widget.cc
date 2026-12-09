@@ -20,13 +20,15 @@
 
 namespace {
 constexpr double kCanonicalCanvasSize = 1000.0;
+constexpr double kGridSnapStepUnified = 0.05;
+const QColor kViewportBackgroundColor(0x30, 0x30, 0x30);
 }
 
 SkeletonGraphicsWidget::SkeletonGraphicsWidget(const Document* document)
     : m_document(document)
 {
     setRenderHint(QPainter::Antialiasing, false);
-    setBackgroundBrush(QBrush(QWidget::palette().color(QWidget::backgroundRole()), Qt::SolidPattern));
+    setBackgroundBrush(QBrush(kViewportBackgroundColor, Qt::SolidPattern));
     setContentsMargins(0, 0, 0, 0);
     setFrameStyle(QFrame::NoFrame);
 
@@ -42,7 +44,7 @@ SkeletonGraphicsWidget::SkeletonGraphicsWidget(const Document* document)
 
     m_canvasSize = QSizeF(kCanonicalCanvasSize, kCanonicalCanvasSize);
 
-    // the document's area, a little lighter than what is around it, with a line round it
+    // Reference image canvas sheet: only shown when a turnaround image is loaded in this view.
     m_canvasItem = new QGraphicsRectItem(QRectF(0.0, 0.0, kCanonicalCanvasSize, kCanonicalCanvasSize));
     m_canvasItem->setBrush(QBrush(Theme::altDarkBackground.darker(125)));
     QPen canvasPen(Theme::separator);
@@ -50,6 +52,7 @@ SkeletonGraphicsWidget::SkeletonGraphicsWidget(const Document* document)
     m_canvasItem->setPen(canvasPen);
     m_canvasItem->setAcceptedMouseButtons(Qt::NoButton);
     m_canvasItem->setZValue(-10.0);
+    m_canvasItem->hide();
     scene()->addItem(m_canvasItem);
 
     m_backgroundItem = new QGraphicsPixmapItem();
@@ -879,16 +882,128 @@ void SkeletonGraphicsWidget::turnaroundChanged()
     updateTurnaround();
 }
 
+bool SkeletonGraphicsWidget::hasTurnaroundInView() const
+{
+    return nullptr != m_document && !m_document->turnaround.isNull()
+        && (ViewPlane::Front == m_viewPlane || ViewPlane::Side == m_viewPlane)
+        && !m_document->isCutFaceEditMode();
+}
+
+void SkeletonGraphicsWidget::setSnapToGrid(bool enabled)
+{
+    m_snapToGrid = enabled;
+}
+
+QPointF SkeletonGraphicsWidget::gridOriginUnified() const
+{
+    if (ViewPlane::CutFace == m_viewPlane || nullptr == m_document)
+        return QPointF(0.5, 0.5);
+    float originX = m_document->originSettled() ? m_document->getOriginX(false) : 0.5f;
+    float originY = m_document->originSettled() ? m_document->getOriginY(false) : 0.5f;
+    float originZ = m_document->originSettled() ? m_document->getOriginZ(false) : 1.5f;
+    if (ViewPlane::Side == m_viewPlane)
+        return QPointF(originZ - 1.0f, originY);
+    if (ViewPlane::Top == m_viewPlane)
+        return QPointF(originX, originZ - 1.0f);
+    return QPointF(originX, originY);
+}
+
+QPointF SkeletonGraphicsWidget::snapUnifiedToGrid(const QPointF& unifiedPos) const
+{
+    QPointF origin = gridOriginUnified();
+    double snappedX = origin.x() + std::round((unifiedPos.x() - origin.x()) / kGridSnapStepUnified) * kGridSnapStepUnified;
+    double snappedY = origin.y() + std::round((unifiedPos.y() - origin.y()) / kGridSnapStepUnified) * kGridSnapStepUnified;
+    return QPointF(snappedX, snappedY);
+}
+
+bool SkeletonGraphicsWidget::isEffectiveSnapToGrid() const
+{
+    bool ctrlHeld = QGuiApplication::queryKeyboardModifiers().testFlag(Qt::ControlModifier);
+    return m_snapToGrid != ctrlHeld;
+}
+
+void SkeletonGraphicsWidget::drawBackground(QPainter* painter, const QRectF& rect)
+{
+    painter->fillRect(rect, backgroundBrush());
+
+    if (!m_canvasAreaVisible || isCutFaceEmptyState() || m_canvasSize.height() <= 0)
+        return;
+
+    QPointF originScene = scenePosFromUnified(gridOriginUnified());
+
+    double minorStep = 0.05 * m_canvasSize.height();
+    double majorStep = 0.10 * m_canvasSize.height();
+    double viewScale = std::max(1e-6, std::abs(transform().m11()));
+    int guard = 0;
+    while (majorStep * viewScale < 24.0 && guard < 12) {
+        minorStep *= 2.0;
+        majorStep *= 2.0;
+        ++guard;
+    }
+
+    auto drawGridPass = [&](double step, const QPen& pen) {
+        if (step <= 0.0)
+            return;
+        painter->setPen(pen);
+        double startX = originScene.x() + std::floor((rect.left() - originScene.x()) / step) * step;
+        for (double x = startX; x <= rect.right(); x += step)
+            painter->drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()));
+        double startY = originScene.y() + std::floor((rect.top() - originScene.y()) / step) * step;
+        for (double y = startY; y <= rect.bottom(); y += step)
+            painter->drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y));
+    };
+
+    if (minorStep * viewScale >= 10.0) {
+        QPen minorPen(QColor(255, 255, 255, 16), 1.0);
+        minorPen.setCosmetic(true);
+        drawGridPass(minorStep, minorPen);
+    }
+
+    QPen majorPen(QColor(255, 255, 255, 36), 1.0);
+    majorPen.setCosmetic(true);
+    drawGridPass(majorStep, majorPen);
+
+    // Primary axes through the grid origin (Blender-style subtle axis colors)
+    QColor hAxisColor(215, 95, 95, 115); // X axis (red)
+    QColor vAxisColor(100, 190, 100, 115); // Y axis (green)
+    if (ViewPlane::Side == m_viewPlane) {
+        hAxisColor = QColor(95, 150, 225, 115); // Z axis (blue)
+        vAxisColor = QColor(100, 190, 100, 115); // Y axis (green)
+    } else if (ViewPlane::Top == m_viewPlane) {
+        hAxisColor = QColor(215, 95, 95, 115); // X axis (red)
+        vAxisColor = QColor(95, 150, 225, 115); // Z axis (blue)
+    } else if (ViewPlane::CutFace == m_viewPlane) {
+        hAxisColor = QColor(160, 160, 160, 100);
+        vAxisColor = QColor(160, 160, 160, 100);
+    }
+
+    if (originScene.y() >= rect.top() && originScene.y() <= rect.bottom()) {
+        QPen hAxisPen(hAxisColor, 1.0);
+        hAxisPen.setCosmetic(true);
+        painter->setPen(hAxisPen);
+        painter->drawLine(QPointF(rect.left(), originScene.y()), QPointF(rect.right(), originScene.y()));
+    }
+    if (originScene.x() >= rect.left() && originScene.x() <= rect.right()) {
+        QPen vAxisPen(vAxisColor, 1.0);
+        vAxisPen.setCosmetic(true);
+        painter->setPen(vAxisPen);
+        painter->drawLine(QPointF(originScene.x(), rect.top()), QPointF(originScene.x(), rect.bottom()));
+    }
+}
+
 void SkeletonGraphicsWidget::setCanvasAreaVisible(bool visible)
 {
+    m_canvasAreaVisible = visible;
+    bool showTurnaround = m_canvasAreaVisible && hasTurnaroundInView();
     if (nullptr != m_canvasItem)
-        m_canvasItem->setVisible(visible && !isCutFaceEmptyState());
-    // (nor the plain sheet that stands in for a turnaround when there is none)
+        m_canvasItem->setVisible(showTurnaround);
     if (nullptr != m_backgroundItem)
-        m_backgroundItem->setVisible(visible && !m_document->turnaround.isNull() && (ViewPlane::Front == m_viewPlane || ViewPlane::Side == m_viewPlane) && !m_document->isCutFaceEditMode());
+        m_backgroundItem->setVisible(showTurnaround);
     // (the start screen's card is drawn in the dark background colour: it lies on the same)
-    setBackgroundBrush(QBrush(visible ? QWidget::palette().color(QWidget::backgroundRole()) : Theme::darkBackground, Qt::SolidPattern));
+    setBackgroundBrush(QBrush(m_canvasAreaVisible ? kViewportBackgroundColor : Theme::darkBackground, Qt::SolidPattern));
     updateCutFaceGuides();
+    if (viewport())
+        viewport()->update();
 }
 
 void SkeletonGraphicsWidget::scheduleFitContentInView()
@@ -970,6 +1085,8 @@ void SkeletonGraphicsWidget::updateTurnaround()
     if (turnaroundImage->isNull() || ViewPlane::Top == m_viewPlane || ViewPlane::CutFace == m_viewPlane) {
         delete m_backgroundImage;
         m_backgroundImage = nullptr;
+        if (m_canvasItem)
+            m_canvasItem->hide();
         if (m_backgroundItem) {
             m_backgroundItem->setPixmap(QPixmap());
             m_backgroundItem->hide();
@@ -1022,7 +1139,9 @@ void SkeletonGraphicsWidget::turnaroundImageReady()
         m_backgroundItem->setScale(s);
         m_backgroundItem->setPos((kCanonicalCanvasSize - m_backgroundImage->width() * s) * 0.5,
             (kCanonicalCanvasSize - m_backgroundImage->height() * s) * 0.5);
-        m_backgroundItem->setVisible(!m_document->turnaround.isNull() && (ViewPlane::Front == m_viewPlane || ViewPlane::Side == m_viewPlane) && m_canvasItem->isVisible());
+        bool showTurnaround = m_canvasAreaVisible && hasTurnaroundInView();
+        m_canvasItem->setVisible(showTurnaround);
+        m_backgroundItem->setVisible(showTurnaround);
         updateItems();
         updateCutFaceGuides();
         updateCutFaceMirrorPreview();
@@ -1300,21 +1419,8 @@ bool SkeletonGraphicsWidget::mouseMove(QMouseEvent* event)
             return true;
         }
         QPointF mouseScenePos = mouseEventScenePos(event);
-        bool shouldSnapX = false;
-        float snapAxisX = 0.5f;
-        if (isActiveCutFaceMirrored()) {
-            shouldSnapX = true;
-            snapAxisX = cutFaceSymmetryAxisX();
-        } else if (ViewPlane::Front == m_viewPlane || ViewPlane::Top == m_viewPlane) {
-            shouldSnapX = true;
-            snapAxisX = modelSymmetryAxisX();
-        }
-        if (shouldSnapX) {
-            float axisSceneX = scenePosFromUnified(QPointF(snapAxisX, 0.5f)).x();
-            float snapSceneThreshold = sceneRadiusFromUnified(0.015f);
-            if (std::fabs(mouseScenePos.x() - axisSceneX) <= snapSceneThreshold)
-                mouseScenePos.setX(axisSceneX);
-        }
+        if (isEffectiveSnapToGrid())
+            mouseScenePos = scenePosFromUnified(snapUnifiedToGrid(scenePosToUnified(mouseScenePos)));
         m_cursorNodeItem->setOrigin(mouseScenePos);
         if (m_addFromNodeItem) {
             m_cursorEdgeItem->setEndpoints(m_addFromNodeItem, m_cursorNodeItem);
@@ -1373,33 +1479,29 @@ bool SkeletonGraphicsWidget::mouseMove(QMouseEvent* event)
                     if (!ikMoved)
                         rotateSelected(byX);
                 } else {
-                    std::set<SkeletonGraphicsNodeItem*> nodeItems;
-                    readMergedSkeletonNodeSetFromRangeSelection(&nodeItems);
-                    if (1 == nodeItems.size()) {
-                        SkeletonGraphicsNodeItem* nodeItem = *nodeItems.begin();
-                        const Document::Node* node = m_document->findNode(nodeItem->id());
-                        if (nullptr != node && (ViewPlane::Front == m_viewPlane || ViewPlane::Top == m_viewPlane || ViewPlane::CutFace == m_viewPlane)) {
-                            bool shouldSnap = false;
-                            float axisX = 0.5f;
-                            if (isActiveCutFaceMirrored() && node->partId == m_document->editingCutFacePartId()) {
-                                shouldSnap = true;
-                                axisX = cutFaceSymmetryAxisX();
-                            } else if (ViewPlane::Front == m_viewPlane || ViewPlane::Top == m_viewPlane) {
-                                shouldSnap = true;
-                                axisX = modelSymmetryAxisX();
-                            }
-                            if (shouldSnap) {
-                                float mouseUnifiedX = scenePosToUnified(mouseScenePos).x();
-                                constexpr float kSymmetrySnapThreshold = 0.015f;
-                                if (std::fabs(mouseUnifiedX - axisX) <= kSymmetrySnapThreshold) {
-                                    byX = sceneRadiusFromUnified(axisX - node->getX());
-                                } else if (std::fabs(node->getX() - axisX) < 1e-4f) {
-                                    byX = sceneRadiusFromUnified(mouseUnifiedX - node->getX());
-                                }
-                            }
+                    if (isEffectiveSnapToGrid()) {
+                        std::set<SkeletonGraphicsNodeItem*> nodeItems;
+                        readMergedSkeletonNodeSetFromRangeSelection(&nodeItems);
+                        if (1 == nodeItems.size()) {
+                            SkeletonGraphicsNodeItem* nodeItem = *nodeItems.begin();
+                            QPointF currUnified = scenePosToUnified(nodeItem->origin());
+                            QPointF snappedUnified = snapUnifiedToGrid(scenePosToUnified(mouseScenePos));
+                            byX = sceneRadiusFromUnified(snappedUnified.x() - currUnified.x());
+                            byY = sceneRadiusFromUnified(snappedUnified.y() - currUnified.y());
+                            m_dragSnapAccumulatedDelta = QPointF(0.0, 0.0);
+                            moveSelected(byX, byY);
+                        } else {
+                            m_dragSnapAccumulatedDelta += QPointF(sceneRadiusToUnified(byX), sceneRadiusToUnified(byY));
+                            double stepX = std::trunc(m_dragSnapAccumulatedDelta.x() / kGridSnapStepUnified) * kGridSnapStepUnified;
+                            double stepY = std::trunc(m_dragSnapAccumulatedDelta.y() / kGridSnapStepUnified) * kGridSnapStepUnified;
+                            m_dragSnapAccumulatedDelta -= QPointF(stepX, stepY);
+                            if (std::fabs(stepX) > 1e-6 || std::fabs(stepY) > 1e-6)
+                                moveSelected(sceneRadiusFromUnified(stepX), sceneRadiusFromUnified(stepY));
                         }
+                    } else {
+                        m_dragSnapAccumulatedDelta = QPointF(0.0, 0.0);
+                        moveSelected(byX, byY);
                     }
-                    moveSelected(byX, byY);
                 }
                 m_lastScenePos = mouseScenePos;
                 m_moveHappened = true;
@@ -1978,6 +2080,7 @@ bool SkeletonGraphicsWidget::mouseRelease(QMouseEvent* event)
             return processed;
         if (m_moveStarted) {
             m_moveStarted = false;
+            m_dragSnapAccumulatedDelta = QPointF(0.0, 0.0);
             m_lastRot = 0;
             if (m_moveHappened)
                 emit groupOperationAdded();
@@ -2024,17 +2127,10 @@ bool SkeletonGraphicsWidget::mousePress(QMouseEvent* event)
                     }
                 }
                 QPointF unifiedCursor = scenePosToUnified(m_cursorNodeItem->origin());
+                if (isEffectiveSnapToGrid())
+                    unifiedCursor = snapUnifiedToGrid(unifiedCursor);
                 float u = static_cast<float>(unifiedCursor.x());
                 float v = static_cast<float>(unifiedCursor.y());
-                if (isActiveCutFaceMirrored()) {
-                    float axisX = cutFaceSymmetryAxisX();
-                    if (std::fabs(u - axisX) <= 0.015f)
-                        u = axisX;
-                } else if (ViewPlane::Front == m_viewPlane || ViewPlane::Top == m_viewPlane) {
-                    float axisX = modelSymmetryAxisX();
-                    if (std::fabs(u - axisX) <= 0.015f)
-                        u = axisX;
-                }
 
                 const Document::Node* fromNode = m_addFromNodeItem ? m_document->findNode(m_addFromNodeItem->id()) : nullptr;
                 float defaultX = m_document->originSettled() ? m_document->getOriginX() : 0.5f;
@@ -2137,6 +2233,7 @@ bool SkeletonGraphicsWidget::mousePress(QMouseEvent* event)
                     if (!QGuiApplication::queryKeyboardModifiers().testFlag(Qt::ControlModifier)) {
                         if (!m_moveStarted) {
                             m_moveStarted = true;
+                            m_dragSnapAccumulatedDelta = QPointF(0.0, 0.0);
                             m_lastScenePos = mouseEventScenePos(event);
                             m_moveHappened = false;
                             processed = true;
@@ -2713,6 +2810,8 @@ void SkeletonGraphicsWidget::originChanged()
     updateCutFaceGuides();
     updateCutFaceMirrorPreview();
     updateModelMirrorPreview();
+    if (viewport())
+        viewport()->update();
 }
 
 void SkeletonGraphicsWidget::nodeAdded(dust3d::Uuid nodeId)
@@ -3063,12 +3162,6 @@ void SkeletonGraphicsWidget::updateCutFaceGuides()
         || nullptr == m_modelSymmetryAxisItem || nullptr == m_cutFaceEmptyHintItem)
         return;
 
-    for (QGraphicsLineItem* gridItem : m_cutFaceGridItems) {
-        scene()->removeItem(gridItem);
-        delete gridItem;
-    }
-    m_cutFaceGridItems.clear();
-
     if (isCutFaceEmptyState()) {
         m_cutFaceHorizontalAxisItem->hide();
         m_cutFaceSymmetryAxisItem->hide();
@@ -3095,60 +3188,44 @@ void SkeletonGraphicsWidget::updateCutFaceGuides()
             return;
         }
         double h = m_canvasSize.height();
-
-        // Draw subtle 2D Cut Face reference grid (minor 0.05, major 0.10)
-        QPen minorPen(QColor(255, 255, 255, 14), 1.0);
-        minorPen.setCosmetic(true);
-        QPen majorPen(QColor(255, 255, 255, 28), 1.0);
-        majorPen.setCosmetic(true);
-        for (int step = 1; step < 20; ++step) {
-            double u = step * 0.05;
-            if (std::fabs(u - 0.5) < 1e-4)
-                continue;
-            double posCoord = u * h;
-            const QPen& pen = (step % 2 == 0) ? majorPen : minorPen;
-            QGraphicsLineItem* vLine = new QGraphicsLineItem(posCoord, 0.0, posCoord, h);
-            vLine->setPen(pen);
-            vLine->setAcceptedMouseButtons(Qt::NoButton);
-            vLine->setZValue(-2.0);
-            scene()->addItem(vLine);
-            m_cutFaceGridItems.push_back(vLine);
-
-            QGraphicsLineItem* hLine = new QGraphicsLineItem(0.0, posCoord, h, posCoord);
-            hLine->setPen(pen);
-            hLine->setAcceptedMouseButtons(Qt::NoButton);
-            hLine->setZValue(-2.0);
-            scene()->addItem(hLine);
-            m_cutFaceGridItems.push_back(hLine);
-        }
+        double topY = scene() ? scene()->sceneRect().top() : 0.0;
+        double bottomY = scene() ? scene()->sceneRect().bottom() : h;
 
         QPointF originScene = scenePosFromUnified(QPointF(cutFaceSymmetryAxisX(), 0.5f));
+        m_cutFaceHorizontalAxisItem->hide();
 
-        QPen horizontalPen(QColor(150, 150, 150, 110), 1.0, Qt::DashLine);
-        horizontalPen.setCosmetic(true);
-        m_cutFaceHorizontalAxisItem->setPen(horizontalPen);
-        m_cutFaceHorizontalAxisItem->setLine(0.0, originScene.y(), h, originScene.y());
-        m_cutFaceHorizontalAxisItem->show();
-
-        QPen symmetryPen = isActiveCutFaceMirrored()
-            ? QPen(QColor(80, 190, 255, 230), 2.0, Qt::DashLine)
-            : QPen(QColor(150, 150, 150, 90), 1.0, Qt::DotLine);
-        symmetryPen.setCosmetic(true);
-        m_cutFaceSymmetryAxisItem->setPen(symmetryPen);
-        m_cutFaceSymmetryAxisItem->setLine(originScene.x(), 0.0, originScene.x(), h);
-        m_cutFaceSymmetryAxisItem->show();
+        if (isActiveCutFaceMirrored()) {
+            QPen symmetryPen(QColor(80, 190, 255, 220), 2.0, Qt::DashLine);
+            symmetryPen.setCosmetic(true);
+            m_cutFaceSymmetryAxisItem->setPen(symmetryPen);
+            m_cutFaceSymmetryAxisItem->setLine(originScene.x(), topY, originScene.x(), bottomY);
+            m_cutFaceSymmetryAxisItem->show();
+        } else {
+            m_cutFaceSymmetryAxisItem->hide();
+        }
         return;
     }
 
     m_cutFaceHorizontalAxisItem->hide();
     m_cutFaceSymmetryAxisItem->hide();
-    if ((ViewPlane::Front == m_viewPlane || ViewPlane::Top == m_viewPlane) && m_canvasSize.height() > 0 && nullptr != m_canvasItem && m_canvasItem->isVisible()) {
-        double h = m_canvasSize.height();
+    bool hasMirroredVisiblePart = false;
+    if (nullptr != m_document) {
+        for (const auto& partEntry : m_document->partMap) {
+            const Document::Part& part = partEntry.second;
+            if (part.xMirrored && dust3d::PartTarget::CutFace != part.target && isPartVisibleInCurrentMode(&part)) {
+                hasMirroredVisiblePart = true;
+                break;
+            }
+        }
+    }
+    if (hasMirroredVisiblePart && (ViewPlane::Front == m_viewPlane || ViewPlane::Top == m_viewPlane) && m_canvasSize.height() > 0 && m_canvasAreaVisible) {
+        double topY = scene() ? scene()->sceneRect().top() : 0.0;
+        double bottomY = scene() ? scene()->sceneRect().bottom() : m_canvasSize.height();
         QPen modelSymmetryPen(QColor(80, 190, 255, 160), 1.5, Qt::DashLine);
         modelSymmetryPen.setCosmetic(true);
         m_modelSymmetryAxisItem->setPen(modelSymmetryPen);
         double axisXScene = scenePosFromUnified(QPointF(modelSymmetryAxisX(), 0.5f)).x();
-        m_modelSymmetryAxisItem->setLine(axisXScene, 0.0, axisXScene, h);
+        m_modelSymmetryAxisItem->setLine(axisXScene, topY, axisXScene, bottomY);
         m_modelSymmetryAxisItem->show();
     } else {
         m_modelSymmetryAxisItem->hide();
@@ -3304,6 +3381,7 @@ void SkeletonGraphicsWidget::partXmirrorStateChanged(dust3d::Uuid partId)
         updateCutFaceMirrorPreview();
         fitContentInView();
     } else if (ViewPlane::CutFace != m_viewPlane && !m_document->isCutFaceEditMode()) {
+        updateCutFaceGuides();
         updateModelMirrorPreview();
         scheduleFitContentInView();
     }
@@ -3332,10 +3410,11 @@ void SkeletonGraphicsWidget::onCutFaceEditModeChanged(bool enabled, dust3d::Uuid
 
     if (!m_canvasSize.isEmpty() && nullptr != m_canvasItem)
         m_canvasItem->setRect(QRectF(0.0, 0.0, kCanonicalCanvasSize, kCanonicalCanvasSize));
+    bool showTurnaround = m_canvasAreaVisible && hasTurnaroundInView();
     if (nullptr != m_canvasItem)
-        m_canvasItem->setVisible(!isCutFaceEmptyState());
-    if (nullptr != m_backgroundItem && nullptr != m_canvasItem)
-        m_backgroundItem->setVisible(!m_document->turnaround.isNull() && (ViewPlane::Front == m_viewPlane || ViewPlane::Side == m_viewPlane) && !m_document->isCutFaceEditMode() && m_canvasItem->isVisible());
+        m_canvasItem->setVisible(showTurnaround);
+    if (nullptr != m_backgroundItem)
+        m_backgroundItem->setVisible(showTurnaround);
 
     originChanged();
     updateCutFaceGuides();

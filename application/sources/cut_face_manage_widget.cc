@@ -6,6 +6,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
+#include <QScroller>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 
@@ -41,7 +42,9 @@ CutFaceManageWidget::CutFaceManageWidget(Document* document, QWidget* parent)
     m_listWidget = new QListWidget;
     m_listWidget->setIconSize(QSize(48, 48));
     m_listWidget->setSpacing(2);
+    m_listWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_listWidget->setSelectionMode(QAbstractItemView::SingleSelection);
+    QScroller::grabGesture(m_listWidget->viewport(), QScroller::TouchGesture);
 
     connect(m_newButton, &QPushButton::clicked, this, [this]() {
         if (nullptr == m_document)

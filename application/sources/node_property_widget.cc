@@ -101,21 +101,26 @@ NodePropertyWidget::NodePropertyWidget(Document* document,
         connect(m_ySpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [applyOrigin](double) { applyOrigin(); });
         connect(m_zSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [applyOrigin](double) { applyOrigin(); });
 
-        QHBoxLayout* xyzRow = new QHBoxLayout;
-        xyzRow->setSpacing(4);
-        xyzRow->addWidget(new QLabel("X"));
-        xyzRow->addWidget(m_xSpinBox, 1);
-        xyzRow->addWidget(new QLabel("Y"));
-        xyzRow->addWidget(m_ySpinBox, 1);
-        xyzRow->addWidget(new QLabel("Z"));
-        xyzRow->addWidget(m_zSpinBox, 1);
-        transformLayout->addLayout(xyzRow);
+        QGridLayout* xyzGrid = new QGridLayout;
+        xyzGrid->setContentsMargins(0, 0, 0, 0);
+        xyzGrid->setSpacing(4);
+        xyzGrid->addWidget(new QLabel("X"), 0, 0);
+        xyzGrid->addWidget(m_xSpinBox, 0, 1);
+        xyzGrid->addWidget(new QLabel("Y"), 1, 0);
+        xyzGrid->addWidget(m_ySpinBox, 1, 1);
+        xyzGrid->addWidget(new QLabel("Z"), 2, 0);
+        xyzGrid->addWidget(m_zSpinBox, 2, 1);
+        xyzGrid->setColumnStretch(1, 1);
+        transformLayout->addLayout(xyzGrid);
     }
 
     transformGroupBox->setLayout(transformLayout);
 
     QComboBox* cutFaceComboBox = new QComboBox;
     m_cutFaceComboBox = cutFaceComboBox;
+    cutFaceComboBox->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    cutFaceComboBox->setMinimumContentsLength(6);
+    cutFaceComboBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     cutFaceComboBox->setIconSize(QSize(24, 24));
     cutFaceComboBox->addItem(tr("Inherit Part"), QString());
     int initialComboIndex = 0;
@@ -262,12 +267,18 @@ NodePropertyWidget::NodePropertyWidget(Document* document,
         applyCutRotationDegrees(90.0);
     });
 
-    QHBoxLayout* rotationLayout = new QHBoxLayout;
-    rotationLayout->addWidget(rotationEraser);
-    rotationLayout->addWidget(rotationSlider, 1);
-    rotationLayout->addWidget(rotationSpinBox);
-    rotationLayout->addWidget(rotationMinus90Button);
-    rotationLayout->addWidget(rotationPlus90Button);
+    QHBoxLayout* rotationSliderRow = new QHBoxLayout;
+    rotationSliderRow->addWidget(rotationEraser);
+    rotationSliderRow->addWidget(rotationSlider, 1);
+
+    QHBoxLayout* rotationSpinRow = new QHBoxLayout;
+    rotationSpinRow->addWidget(rotationSpinBox, 1);
+    rotationSpinRow->addWidget(rotationMinus90Button);
+    rotationSpinRow->addWidget(rotationPlus90Button);
+
+    QVBoxLayout* rotationLayout = new QVBoxLayout;
+    rotationLayout->addLayout(rotationSliderRow);
+    rotationLayout->addLayout(rotationSpinRow);
 
     QGroupBox* cutRotationGroupBox = new QGroupBox(tr("Cut Face Rotation"));
     cutRotationGroupBox->setLayout(rotationLayout);
@@ -319,11 +330,11 @@ NodePropertyWidget::NodePropertyWidget(Document* document,
 
     QHBoxLayout* widthLayout = new QHBoxLayout;
     widthLayout->addWidget(widthEraser);
-    widthLayout->addWidget(widthWidget);
+    widthLayout->addWidget(widthWidget, 1);
 
     QHBoxLayout* thicknessLayout = new QHBoxLayout;
     thicknessLayout->addWidget(thicknessEraser);
-    thicknessLayout->addWidget(thicknessWidget);
+    thicknessLayout->addWidget(thicknessWidget, 1);
 
     QVBoxLayout* deformLayout = new QVBoxLayout;
     deformLayout->addLayout(thicknessLayout);
@@ -340,7 +351,7 @@ NodePropertyWidget::NodePropertyWidget(Document* document,
     mainLayout->addWidget(deformGroupBox);
 
     setLayout(mainLayout);
-    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
 
     if (nullptr != m_document) {
         connect(m_document, &Document::nodeRadiusChanged, this, [this](dust3d::Uuid) { syncFromDocument(); });

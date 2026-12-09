@@ -9,6 +9,7 @@
 #include <QDebug>
 #include <QEvent>
 #include <QFile>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QItemSelectionModel>
@@ -22,6 +23,8 @@
 #include <QProgressBar>
 #include <QProxyStyle>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScroller>
 #include <QShortcut>
 #include <QStandardItem>
 #include <QStandardItemModel>
@@ -109,7 +112,9 @@ BoneManageWidget::BoneManageWidget(Document* document, QWidget* parent)
     rigTypeLayout->setContentsMargins(0, 0, 0, 0);
 
     m_rigTypeComboBox = new QComboBox();
-    m_rigTypeComboBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    m_rigTypeComboBox->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_rigTypeComboBox->setMinimumContentsLength(6);
+    m_rigTypeComboBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
     // Add loaded rig types to combo box
     m_rigTypeComboBox->addItem(tr("None"));
@@ -128,9 +133,8 @@ BoneManageWidget::BoneManageWidget(Document* document, QWidget* parent)
         widget->show();
     });
 
-    rigTypeLayout->addWidget(m_rigTypeComboBox);
+    rigTypeLayout->addWidget(m_rigTypeComboBox, 1);
     rigTypeLayout->addWidget(advancedButton);
-    rigTypeLayout->addStretch();
 
     // Add to main layout
     mainLayout->addLayout(rigTypeLayout);
@@ -140,7 +144,9 @@ BoneManageWidget::BoneManageWidget(Document* document, QWidget* parent)
     m_boneTreeModel = new QStandardItemModel();
     m_boneTreeView->setModel(m_boneTreeModel);
     m_boneTreeView->setHeaderHidden(true);
-    m_boneTreeView->setMinimumHeight(200);
+    m_boneTreeView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_boneTreeView->setMinimumHeight(140);
+    QScroller::grabGesture(m_boneTreeView->viewport(), QScroller::TouchGesture);
     m_boneTreeView->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_boneTreeView->setStyle(new BoneTreeStyle(m_boneTreeView->style()));
 
@@ -175,7 +181,7 @@ BoneManageWidget::BoneManageWidget(Document* document, QWidget* parent)
 
     // Model Widget for rendering the rig skeleton mesh
     m_rigTemplateModelWidget = new ModelWidget();
-    m_rigTemplateModelWidget->setMinimumHeight(250);
+    m_rigTemplateModelWidget->setMinimumHeight(180);
     m_rigTemplateModelWidget->enableZoom(false); // Only allow rotation, disable zoom
 
     m_rigTemplateGroupBox = new QGroupBox(tr("Template"));
@@ -187,7 +193,7 @@ BoneManageWidget::BoneManageWidget(Document* document, QWidget* parent)
 
     // Model Widget for rendering the actual rig skeleton mesh (computed from edge assignments)
     m_rigSkinningModelWidget = new ModelWidget();
-    m_rigSkinningModelWidget->setMinimumHeight(250);
+    m_rigSkinningModelWidget->setMinimumHeight(180);
     m_rigSkinningModelWidget->enableZoom(true);
     m_rigSkinningModelWidget->enableMove(true);
     m_rigSkinningModelWidget->setMoveAndZoomByWindow(false);
@@ -204,7 +210,20 @@ BoneManageWidget::BoneManageWidget(Document* document, QWidget* parent)
 
     mainLayout->addStretch();
 
-    setLayout(mainLayout);
+    QWidget* contentWidget = new QWidget;
+    contentWidget->setLayout(mainLayout);
+
+    QScrollArea* scrollArea = new QScrollArea;
+    scrollArea->setFrameShape(QFrame::NoFrame);
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scrollArea->setWidget(contentWidget);
+    QScroller::grabGesture(scrollArea->viewport(), QScroller::TouchGesture);
+
+    QVBoxLayout* outerLayout = new QVBoxLayout(this);
+    outerLayout->setContentsMargins(0, 0, 0, 0);
+    outerLayout->setSpacing(0);
+    outerLayout->addWidget(scrollArea);
 
     // Initialize combo box with current document rigType
     QString currentRigType = m_document->getRigType();

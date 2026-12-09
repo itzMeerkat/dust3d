@@ -135,8 +135,11 @@ public:
     bool inputWheelEventFromOtherWidget(QWheelEvent* event);
     bool rotated();
     const QImage* loadedTurnaroundImage() const;
+    void setSnapToGrid(bool enabled);
+    bool isSnapToGridEnabled() const { return m_snapToGrid; }
 
 protected:
+    void drawBackground(QPainter* painter, const QRectF& rect) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
@@ -291,6 +294,10 @@ private:
     bool isActiveCutFaceMirrored() const;
     float cutFaceSymmetryAxisX() const;
     float modelSymmetryAxisX() const;
+    bool hasTurnaroundInView() const;
+    QPointF gridOriginUnified() const;
+    QPointF snapUnifiedToGrid(const QPointF& unifiedPos) const;
+    bool isEffectiveSnapToGrid() const;
     QColor viewPlaneNodeColor() const;
     void updateCutFaceGuides();
     void updateCutFaceMirrorPreview();
@@ -353,7 +360,9 @@ private:
     QGraphicsLineItem* m_cutFaceSymmetryAxisItem = nullptr;
     QGraphicsLineItem* m_modelSymmetryAxisItem = nullptr;
     QGraphicsSimpleTextItem* m_cutFaceEmptyHintItem = nullptr;
-    std::vector<QGraphicsLineItem*> m_cutFaceGridItems;
+    bool m_canvasAreaVisible = true;
+    bool m_snapToGrid = false;
+    QPointF m_dragSnapAccumulatedDelta;
     std::vector<QGraphicsItem*> m_cutFaceMirrorPreviewItems;
     std::vector<QGraphicsItem*> m_modelMirrorPreviewItems;
     SkeletonGraphicsNodeItem* m_rotatingNodeItem = nullptr;

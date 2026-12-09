@@ -137,6 +137,8 @@ public slots:
     void setActiveCanvasWidget(SkeletonGraphicsWidget* widget);
     void setActiveViewportFrame(QFrame* frame);
     void toggleMaximizeViewport(QFrame* frame);
+    void setSoleViewport(QFrame* frame);
+    void setSnapToGrid(bool enabled);
     void syncSelectionFrom(SkeletonGraphicsWidget* source);
     void updateViewportToolbarState();
     void updateCutFaceBanner();
@@ -216,7 +218,9 @@ private:
     QMenu* m_viewMenu = nullptr;
     QAction* m_toggleWireframeAction = nullptr;
     QAction* m_toggleColorAction = nullptr;
+    QAction* m_toggleSnapToGridAction = nullptr;
     bool m_modelRemoveColor = false;
+    bool m_snapToGrid = false;
 
     QMenu* m_windowMenu = nullptr;
     QAction* m_showPartsListAction = nullptr;
@@ -274,8 +278,14 @@ private:
     QList<int> m_savedTopSplitterSizes;
     QList<int> m_savedBottomSplitterSizes;
     QList<int> m_savedVerticalSplitterSizes;
+    QToolButton* m_toolbarQuadViewButton = nullptr;
+    QToolButton* m_toolbarFrontViewButton = nullptr;
+    QToolButton* m_toolbarSideViewButton = nullptr;
+    QToolButton* m_toolbarTopViewButton = nullptr;
+    QToolButton* m_toolbar3dViewButton = nullptr;
     QToolButton* m_toolbarWireframeButton = nullptr;
     QToolButton* m_toolbarColorButton = nullptr;
+    QToolButton* m_toolbarSnapGridButton = nullptr;
     QToolButton* m_toolbarSidebarButton = nullptr;
     bool m_syncingSelection = false;
     bool m_syncingSplitters = false;

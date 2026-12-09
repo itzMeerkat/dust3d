@@ -12,6 +12,8 @@ public:
     Preferences();
     QSize documentWindowSize() const;
     void setDocumentWindowSize(const QSize&);
+    QString language() const;
+    void setLanguage(const QString& language);
     QStringList recentFileList() const;
     int maxRecentFiles() const;
     void clearRecentFileList();
